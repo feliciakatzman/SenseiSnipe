@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hockey Poser — Shot &amp; Pose Analysis</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="aurora"></div>
+
+  <header class="nav">
+    <div class="brand">
+      <span class="brand-mark">◆</span>
+      <span class="brand-name">Hockey<span>Poser</span></span>
+    </div>
+    <nav class="nav-links">
+      <a href="#analyze">Analyze</a>
+      <a href="#how">How it works</a>
+      <a href="#metrics">Metrics</a>
+    </nav>
+    <span class="status-pill" id="apiStatus">
+      <span class="dot"></span> Loading model…
+    </span>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero">
+      <div class="hero-bg"></div>
+      <div class="hero-inner">
+        <p class="eyebrow">🏒 AI-POWERED POSE ESTIMATION</p>
+        <h1>Break down every<br /><span class="grad">hockey shot</span> frame by frame.</h1>
+        <p class="lede">
+          Upload a clip or photo and let Google's pose estimation map your body
+          mechanics — wrist snap, weight transfer, follow-through — into clean,
+          actionable feedback.
+        </p>
+        <div class="hero-cta">
+          <a href="#analyze" class="btn btn-primary">Analyze a shot</a>
+          <a href="#how" class="btn btn-glass">See how it works</a>
+        </div>
+        <div class="hero-stats">
+          <div><strong>33</strong><span>body landmarks</span></div>
+          <div><strong>100%</strong><span>on-device</span></div>
+          <div><strong>6</strong><span>shot metrics</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANALYZE -->
+    <section class="analyze" id="analyze">
+      <div class="panel uploader" id="dropzone">
+        <input type="file" id="fileInput" accept="image/*,video/*" hidden />
+        <div class="upload-empty" id="uploadEmpty">
+          <div class="upload-icon">⬆</div>
+          <h3>Drop a shot here</h3>
+          <p>Image or video · PNG, JPG, MP4 · up to 50&nbsp;MB</p>
+          <button class="btn btn-primary" id="browseBtn">Browse files</button>
+        </div>
+        <div class="preview-wrap" id="previewWrap" hidden>
+          <div class="media-stage" id="mediaStage">
+            <img id="previewImg" alt="Uploaded shot preview" hidden />
+            <video id="previewVideo" controls playsinline hidden></video>
+            <canvas id="overlay"></canvas>
+            <div class="progress" id="progress" hidden>
+              <div class="progress-label" id="progressLabel">Estimating pose…</div>
+              <div class="progress-track">
+                <div class="progress-fill" id="progressFill"></div>
+              </div>
+            </div>
+          </div>
+          <button class="btn btn-ghost small" id="resetBtn">Replace</button>
+        </div>
+      </div>
+
+      <aside class="panel results" id="results">
+        <div class="results-head">
+          <h3>Analysis</h3>
+          <button class="btn btn-primary small" id="analyzeBtn" disabled>Run analysis</button>
+        </div>
+
+        <div class="angle-select" id="angleSelect">
+          <span class="angle-lbl">Camera angle</span>
+          <div class="seg">
+            <button type="button" data-angle="side" class="active">Side-on</button>
+            <button type="button" data-angle="front">Front-on</button>
+          </div>
+        </div>
+
+        <div class="results-body" id="resultsBody">
+          <div class="placeholder" id="resultsPlaceholder">
+            <div class="ghost-skeleton"></div>
+            <p>Upload a shot and run the analysis to see pose feedback here.</p>
+          </div>
+
+          <div class="analysis-result" id="analysisResult" hidden>
+            <div class="scorecard" id="scorecard">
+              <span class="score-num" id="scoreNum">—</span>
+              <div class="score-meta">
+                <span class="score-cap">/ 100</span>
+                <span class="score-verdict" id="scoreVerdict">—</span>
+              </div>
+            </div>
+            <ul class="feedback" id="feedbackList"></ul>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- SHOWCASE BAND -->
+    <section class="showcase">
+      <div class="showcase-inner">
+        <p class="eyebrow light">FROM REC LEAGUE TO THE PROS</p>
+        <h2>Train smarter, shoot harder.</h2>
+        <p>
+          Whether you're refining a wrist shot in the driveway or coaching a
+          full roster, get the same frame-by-frame breakdown the pros rely on —
+          right in your browser.
+        </p>
+      </div>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section class="how" id="how">
+      <h2>How it works</h2>
+      <div class="steps">
+        <div class="step">
+          <span class="step-num">01</span>
+          <h4>Upload</h4>
+          <p>Drop in a photo or clip of your shot from any angle.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">02</span>
+          <h4>Detect</h4>
+          <p>Google's pose model maps 33 body landmarks per frame.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">03</span>
+          <h4>Analyze</h4>
+          <p>We turn landmarks into joint angles and shot mechanics.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">04</span>
+          <h4>Improve</h4>
+          <p>Get a form score and targeted cues to refine technique.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- METRICS -->
+    <section class="metrics-info" id="metrics">
+      <h2>What we measure</h2>
+      <div class="tag-cloud">
+        <span>Wrist snap velocity</span>
+        <span>Weight transfer</span>
+        <span>Blade angle</span>
+        <span>Shoulder alignment</span>
+        <span>Knee flexion</span>
+        <span>Hip rotation</span>
+        <span>Release point</span>
+        <span>Follow-through arc</span>
+        <span>Balance &amp; base</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>© <span id="year"></span> Hockey Poser</span>
+    <span>Powered by Google Pose Estimation</span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

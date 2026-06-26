@@ -1,0 +1,617 @@
+// Hockey Poser — fully client-side pose analysis with MediaPipe.
+// No backend: the model runs entirely in the browser. The .task model file
+// is self-hosted in ./models, the WASM runtime loads from a CDN.
+//
+// Flow: estimate the pose for the WHOLE clip up front (with a progress bar),
+// cache landmarks per frame, then replay them as an overlay perfectly synced
+// to the video (no detection lag). Metrics are computed from those frames and
+// compared against target ranges to produce positive/negative feedback + tips.
+
+import {
+  PoseLandmarker,
+  FilesetResolver,
+  DrawingUtils,
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs";
+
+const MODEL_URL = "models/pose_landmarker_full.task";
+const WASM_URL =
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm";
+
+const SAMPLE_FPS = 15; // poses-per-second precomputed for the overlay
+
+// BlazePose 33-landmark indices we care about.
+const LM = {
+  L_SH: 11, R_SH: 12,
+  L_EL: 13, R_EL: 14,
+  L_WR: 15, R_WR: 16,
+  L_HIP: 23, R_HIP: 24,
+  L_KN: 25, R_KN: 26,
+  L_AN: 27, R_AN: 28,
+};
+
+// Metric definitions: target ranges are the "basis of comparison". A measured
+// value inside [good] reads as positive feedback; outside surfaces a tip.
+// `angle` marks which camera view the metric is reliable from.
+const METRICS = [
+  {
+    key: "weight", label: "Weight transfer", unit: "%", angle: "side",
+    disp: [0, 100], good: [45, 100], soft: 45,
+    tip: "Drive off your back leg and shift your weight onto the front foot through the shot.",
+  },
+  {
+    key: "knee", label: "Leg loading (knee bend)", unit: "°", angle: "both",
+    disp: [90, 180], good: [90, 140], soft: 40,
+    tip: "Bend your knees more to load your legs — power starts from the ground up.",
+  },
+  {
+    key: "stance", label: "Stance width", unit: "× sh", angle: "both",
+    disp: [0.5, 2.5], good: [1.3, 2.2], soft: 0.8,
+    tip: "Widen your base for a more stable, powerful platform.",
+  },
+  {
+    key: "rotation", label: "Hip–shoulder rotation", unit: "°", angle: "front",
+    disp: [0, 90], good: [20, 90], soft: 30,
+    tip: "Rotate your hips and shoulders through the puck instead of staying square.",
+  },
+  {
+    key: "follow", label: "Follow-through", unit: "°", angle: "side",
+    disp: [90, 180], good: [150, 180], soft: 60,
+    tip: "Extend your arms and finish high, pointing at your target.",
+  },
+  {
+    key: "sequence", label: "Kinetic sequence", angle: "both", bool: true,
+    tip: "Start the shot with your hips and legs — let your hands snap last.",
+  },
+];
+
+const WEIGHTS = {
+  weight: 1.5, sequence: 1.5, knee: 1, rotation: 1, follow: 1, stance: 0.8,
+};
+
+const els = {
+  dropzone: document.getElementById("dropzone"),
+  fileInput: document.getElementById("fileInput"),
+  browseBtn: document.getElementById("browseBtn"),
+  resetBtn: document.getElementById("resetBtn"),
+  uploadEmpty: document.getElementById("uploadEmpty"),
+  previewWrap: document.getElementById("previewWrap"),
+  previewImg: document.getElementById("previewImg"),
+  previewVideo: document.getElementById("previewVideo"),
+  overlay: document.getElementById("overlay"),
+  progress: document.getElementById("progress"),
+  progressLabel: document.getElementById("progressLabel"),
+  progressFill: document.getElementById("progressFill"),
+  analyzeBtn: document.getElementById("analyzeBtn"),
+  angleSelect: document.getElementById("angleSelect"),
+  resultsPlaceholder: document.getElementById("resultsPlaceholder"),
+  analysisResult: document.getElementById("analysisResult"),
+  scorecard: document.getElementById("scorecard"),
+  scoreNum: document.getElementById("scoreNum"),
+  scoreVerdict: document.getElementById("scoreVerdict"),
+  feedbackList: document.getElementById("feedbackList"),
+  apiStatus: document.getElementById("apiStatus"),
+  year: document.getElementById("year"),
+};
+
+let landmarker = null;
+let drawingUtils = null;
+let currentFile = null;
+let processing = false;
+let selectedAngle = "side";
+let lastResult = null; // so toggling camera angle re-renders without recompute
+let poseFrames = []; // [{ t, landmarks }] sorted by time, for synced replay
+
+els.year.textContent = new Date().getFullYear();
+const ctx = els.overlay.getContext("2d");
+drawingUtils = new DrawingUtils(ctx);
+
+/* ---------------- Model loading ---------------- */
+async function initLandmarker() {
+  setStatus("loading", "Loading model…");
+  try {
+    const vision = await FilesetResolver.forVisionTasks(WASM_URL);
+    landmarker = await PoseLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
+      runningMode: "IMAGE",
+      numPoses: 1,
+    });
+    setStatus("ok", "Model ready");
+    if (currentFile) els.analyzeBtn.disabled = false;
+  } catch (err) {
+    console.error(err);
+    setStatus("down", "Model failed to load");
+  }
+}
+
+function setStatus(state, label) {
+  els.apiStatus.className = `status-pill ${state}`;
+  els.apiStatus.innerHTML = `<span class="dot"></span> ${label}`;
+}
+
+/* ---------------- File handling ---------------- */
+function showPreview(file) {
+  currentFile = file;
+  const url = URL.createObjectURL(file);
+  const isVideo = file.type.startsWith("video/");
+
+  poseFrames = [];
+  lastResult = null;
+  els.uploadEmpty.hidden = true;
+  els.previewWrap.hidden = false;
+  els.previewImg.hidden = isVideo;
+  els.previewVideo.hidden = !isVideo;
+  els.analysisResult.hidden = true;
+  els.resultsPlaceholder.hidden = false;
+  clearOverlay();
+
+  if (isVideo) {
+    els.previewVideo.src = url;
+    els.previewImg.removeAttribute("src");
+  } else {
+    els.previewImg.src = url;
+    els.previewVideo.removeAttribute("src");
+  }
+  els.analyzeBtn.disabled = !landmarker;
+}
+
+function resetUpload() {
+  currentFile = null;
+  poseFrames = [];
+  lastResult = null;
+  els.fileInput.value = "";
+  els.uploadEmpty.hidden = false;
+  els.previewWrap.hidden = true;
+  els.analyzeBtn.disabled = true;
+  els.analysisResult.hidden = true;
+  els.resultsPlaceholder.hidden = false;
+  setPlaceholder("Upload a shot and run the analysis to see pose feedback here.");
+  clearOverlay();
+}
+
+function handleFiles(files) {
+  if (!files || !files.length) return;
+  const file = files[0];
+  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+    alert("Please upload an image or video file.");
+    return;
+  }
+  showPreview(file);
+}
+
+/* ---------------- Drag & drop ---------------- */
+els.browseBtn.addEventListener("click", () => els.fileInput.click());
+els.fileInput.addEventListener("change", (e) => handleFiles(e.target.files));
+els.resetBtn.addEventListener("click", resetUpload);
+
+["dragenter", "dragover"].forEach((evt) =>
+  els.dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    els.dropzone.classList.add("dragover");
+  })
+);
+["dragleave", "drop"].forEach((evt) =>
+  els.dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    els.dropzone.classList.remove("dragover");
+  })
+);
+els.dropzone.addEventListener("drop", (e) => handleFiles(e.dataTransfer.files));
+
+/* ---------------- Camera angle selector ---------------- */
+els.angleSelect.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedAngle = btn.dataset.angle;
+    els.angleSelect
+      .querySelectorAll("button")
+      .forEach((b) => b.classList.toggle("active", b === btn));
+    if (lastResult) renderAnalysis(lastResult);
+  });
+});
+
+/* ---------------- Overlay drawing ---------------- */
+function activeMediaEl() {
+  return els.previewImg.hidden ? els.previewVideo : els.previewImg;
+}
+
+function syncCanvasSize() {
+  const el = activeMediaEl();
+  const w = el.clientWidth;
+  const h = el.clientHeight;
+  if (w && h && (els.overlay.width !== w || els.overlay.height !== h)) {
+    els.overlay.width = w;
+    els.overlay.height = h;
+  }
+}
+
+function clearOverlay() {
+  ctx.clearRect(0, 0, els.overlay.width, els.overlay.height);
+}
+
+function drawSkeleton(landmarks) {
+  syncCanvasSize();
+  clearOverlay();
+  if (!landmarks) return;
+  drawingUtils.drawConnectors(landmarks, PoseLandmarker.POSE_CONNECTIONS, {
+    color: "#5b8cff",
+    lineWidth: 4,
+  });
+  drawingUtils.drawLandmarks(landmarks, {
+    color: "#2ee6c5",
+    fillColor: "#2ee6c5",
+    lineWidth: 1,
+    radius: 4,
+  });
+}
+
+/* ---------------- Synced replay of cached poses ---------------- */
+function poseAtTime(t) {
+  if (!poseFrames.length) return null;
+  let lo = 0;
+  let hi = poseFrames.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (poseFrames[mid].t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && Math.abs(poseFrames[lo - 1].t - t) <= Math.abs(poseFrames[lo].t - t)) {
+    lo -= 1;
+  }
+  return poseFrames[lo].landmarks;
+}
+
+function drawAtVideoTime(t) {
+  if (processing || !poseFrames.length) return;
+  drawSkeleton(poseAtTime(t));
+}
+
+function playbackTick(_now, metadata) {
+  drawAtVideoTime(metadata.mediaTime);
+  if (!els.previewVideo.paused && !els.previewVideo.ended) {
+    els.previewVideo.requestVideoFrameCallback(playbackTick);
+  }
+}
+
+const supportsVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+
+els.previewVideo.addEventListener("play", () => {
+  if (!poseFrames.length) return;
+  if (supportsVFC) els.previewVideo.requestVideoFrameCallback(playbackTick);
+});
+els.previewVideo.addEventListener("timeupdate", () => {
+  if (!supportsVFC) drawAtVideoTime(els.previewVideo.currentTime);
+});
+els.previewVideo.addEventListener("seeked", () =>
+  drawAtVideoTime(els.previewVideo.currentTime)
+);
+
+/* ---------------- Geometry helpers ---------------- */
+function angle(a, b, c) {
+  const ab = { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+  const cb = { x: c.x - b.x, y: c.y - b.y, z: c.z - b.z };
+  const dot = ab.x * cb.x + ab.y * cb.y + ab.z * cb.z;
+  const m1 = Math.hypot(ab.x, ab.y, ab.z);
+  const m2 = Math.hypot(cb.x, cb.y, cb.z);
+  if (!m1 || !m2) return 0;
+  return (Math.acos(Math.max(-1, Math.min(1, dot / (m1 * m2)))) * 180) / Math.PI;
+}
+function dist2d(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+function dist3d(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+// Static per-frame mechanics from one pose. `W` = world landmarks (metres),
+// `N` = normalized landmarks.
+function poseMechanics(W, N) {
+  const kneeL = angle(W[LM.L_HIP], W[LM.L_KN], W[LM.L_AN]);
+  const kneeR = angle(W[LM.R_HIP], W[LM.R_KN], W[LM.R_AN]);
+  const knee = (kneeL + kneeR) / 2;
+
+  const shoulderW = dist3d(W[LM.L_SH], W[LM.R_SH]) || 1e-6;
+  const stance = dist3d(W[LM.L_AN], W[LM.R_AN]) / shoulderW;
+
+  const shVec = { x: W[LM.R_SH].x - W[LM.L_SH].x, z: W[LM.R_SH].z - W[LM.L_SH].z };
+  const hipVec = { x: W[LM.R_HIP].x - W[LM.L_HIP].x, z: W[LM.R_HIP].z - W[LM.L_HIP].z };
+  let twist =
+    Math.abs(Math.atan2(shVec.z, shVec.x) - Math.atan2(hipVec.z, hipVec.x)) *
+    (180 / Math.PI);
+  if (twist > 180) twist = 360 - twist;
+  if (twist > 90) twist = 180 - twist;
+
+  const raisedRight = N[LM.R_WR].y < N[LM.L_WR].y;
+  const armExt = raisedRight
+    ? angle(W[LM.R_SH], W[LM.R_EL], W[LM.R_WR])
+    : angle(W[LM.L_SH], W[LM.L_EL], W[LM.L_WR]);
+
+  return { knee, stance, twist, armExt };
+}
+
+// Weight transfer: horizontal travel of the hip-centre across the clip,
+// expressed in ankle-spans (uses normalized image coords; best side-on).
+function computeWeightTransfer(frames) {
+  if (frames.length < 2) return null;
+  let minX = Infinity, maxX = -Infinity, ankleSum = 0, n = 0;
+  for (const f of frames) {
+    const L = f.landmarks;
+    const hipX = (L[LM.L_HIP].x + L[LM.R_HIP].x) / 2;
+    minX = Math.min(minX, hipX);
+    maxX = Math.max(maxX, hipX);
+    ankleSum += Math.abs(L[LM.L_AN].x - L[LM.R_AN].x);
+    n++;
+  }
+  const ankle = ankleSum / n;
+  if (!ankle) return 0;
+  return clamp(((maxX - minX) / ankle) * 100, 0, 100);
+}
+
+// Kinetic sequence: do the hips reach peak speed before the hands?
+// (proximal-to-distal). Returns true if body leads hands.
+function computeSequence(frames) {
+  if (frames.length < 3) return null;
+  // Pick the active wrist = the one that travels the most.
+  let pathL = 0, pathR = 0;
+  for (let i = 1; i < frames.length; i++) {
+    pathL += dist2d(frames[i].landmarks[LM.L_WR], frames[i - 1].landmarks[LM.L_WR]);
+    pathR += dist2d(frames[i].landmarks[LM.R_WR], frames[i - 1].landmarks[LM.R_WR]);
+  }
+  const wr = pathR >= pathL ? LM.R_WR : LM.L_WR;
+
+  let hipPeak = 0, hipT = 0, wrPeak = 0, wrT = 0;
+  const hipCentre = (L) => ({
+    x: (L[LM.L_HIP].x + L[LM.R_HIP].x) / 2,
+    y: (L[LM.L_HIP].y + L[LM.R_HIP].y) / 2,
+  });
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1], b = frames[i];
+    const dt = b.t - a.t || 1e-3;
+    const hipS = dist2d(hipCentre(b.landmarks), hipCentre(a.landmarks)) / dt;
+    const wS = dist2d(b.landmarks[wr], a.landmarks[wr]) / dt;
+    if (hipS > hipPeak) { hipPeak = hipS; hipT = b.t; }
+    if (wS > wrPeak) { wrPeak = wS; wrT = b.t; }
+  }
+  return hipT <= wrT;
+}
+
+/* ---------------- Metric evaluation (basis of comparison) ---------------- */
+function fmtVal(cfg, v) {
+  if (cfg.unit === "× sh") return `${v.toFixed(1)}× sh`;
+  if (cfg.unit === "%") return `${Math.round(v)}%`;
+  if (cfg.unit === "°") return `${Math.round(v)}°`;
+  return String(Math.round(v));
+}
+
+function evalMetric(cfg, value) {
+  if (value == null) return { state: "na" };
+  if (cfg.bool) {
+    return {
+      state: value ? "good" : "warn",
+      score: value ? 100 : 30,
+      valueText: value ? "Hips lead hands" : "Hands fire early",
+    };
+  }
+  const [lo, hi] = cfg.good;
+  let score;
+  if (value >= lo && value <= hi) score = 100;
+  else {
+    const d = value < lo ? lo - value : value - hi;
+    score = clamp(100 - (d / cfg.soft) * 100, 0, 99);
+  }
+  return { state: score >= 70 ? "good" : "warn", score, valueText: fmtVal(cfg, value) };
+}
+
+function verdictFor(score) {
+  if (score >= 80) return { text: "Strong shot", cls: "" };
+  if (score >= 60) return { text: "Solid — a few fixes", cls: "" };
+  if (score >= 40) return { text: "Needs work", cls: "warn" };
+  return { text: "Major flaws to fix", cls: "bad" };
+}
+
+/* ---------------- Analysis ---------------- */
+els.analyzeBtn.addEventListener("click", runAnalysis);
+
+async function runAnalysis() {
+  if (!currentFile || !landmarker || processing) return;
+  setBusy(true);
+  try {
+    const isVideo = currentFile.type.startsWith("video/");
+    const result = isVideo ? await analyzeVideo() : await analyzeImage();
+    if (!result) {
+      showNoPose();
+      return;
+    }
+    lastResult = result;
+    renderAnalysis(result);
+  } catch (err) {
+    console.error(err);
+    setPlaceholder("Something went wrong during analysis. Check the console.");
+    els.analysisResult.hidden = true;
+    els.resultsPlaceholder.hidden = false;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function analyzeImage() {
+  if (!els.previewImg.complete) {
+    await new Promise((r) => (els.previewImg.onload = r));
+  }
+  const res = landmarker.detect(els.previewImg);
+  if (!res.worldLandmarks || !res.worldLandmarks.length) return null;
+  drawSkeleton(res.landmarks[0]);
+  const m = poseMechanics(res.worldLandmarks[0], res.landmarks[0]);
+  // Motion-based metrics need a video.
+  return {
+    knee: m.knee, stance: m.stance, rotation: m.twist, follow: m.armExt,
+    weight: null, sequence: null,
+  };
+}
+
+async function analyzeVideo() {
+  const v = els.previewVideo;
+  v.pause();
+  const dur = v.duration;
+  if (!isFinite(dur) || dur <= 0) return null;
+
+  processing = true;
+  showProgress(0);
+
+  const count = Math.max(2, Math.ceil(dur * SAMPLE_FPS));
+  const frames = [];
+  const samples = [];
+
+  for (let i = 0; i < count; i++) {
+    const t = (dur * i) / (count - 1);
+    await seekTo(v, t);
+    const res = landmarker.detect(v);
+    if (res.landmarks && res.landmarks.length) {
+      frames.push({ t, landmarks: res.landmarks[0] });
+      samples.push(poseMechanics(res.worldLandmarks[0], res.landmarks[0]));
+    }
+    showProgress((i + 1) / count);
+  }
+
+  poseFrames = frames;
+  processing = false;
+  hideProgress();
+
+  await seekTo(v, 0);
+  drawAtVideoTime(0);
+
+  if (!samples.length) return null;
+
+  // Aggregate across the motion: deepest knee bend, widest base, peak rotation,
+  // fullest follow-through, plus the motion-only metrics.
+  return {
+    knee: Math.min(...samples.map((s) => s.knee)),
+    stance: Math.max(...samples.map((s) => s.stance)),
+    rotation: Math.max(...samples.map((s) => s.twist)),
+    follow: Math.max(...samples.map((s) => s.armExt)),
+    weight: computeWeightTransfer(frames),
+    sequence: computeSequence(frames),
+  };
+}
+
+function seekTo(video, t) {
+  return new Promise((resolve) => {
+    const onSeeked = () => {
+      video.removeEventListener("seeked", onSeeked);
+      resolve();
+    };
+    video.addEventListener("seeked", onSeeked);
+    video.currentTime = Math.min(Math.max(0, t), video.duration - 0.001);
+  });
+}
+
+/* ---------------- Rendering: scorecard + feedback ---------------- */
+function pct(cfg, x) {
+  const [a, b] = cfg.disp;
+  return clamp(((x - a) / (b - a)) * 100, 0, 100);
+}
+
+function rowHTML(cfg, value, ev) {
+  const sym = ev.state === "good" ? "✓" : "!";
+  let bar = "";
+  if (!cfg.bool) {
+    const left = pct(cfg, cfg.good[0]);
+    const width = pct(cfg, cfg.good[1]) - left;
+    const marker = pct(cfg, value);
+    const target = `Target: ${fmtVal(cfg, cfg.good[0])}–${fmtVal(cfg, cfg.good[1])}`;
+    bar = `
+      <div class="fb-bar">
+        <div class="fb-band" style="left:${left}%;width:${width}%"></div>
+        <div class="fb-marker" style="left:${marker}%"></div>
+      </div>
+      <div class="fb-target">${target}</div>`;
+  }
+  const tip = ev.state === "warn" ? `<div class="fb-tip">Tip: ${cfg.tip}</div>` : "";
+  return `
+    <li class="fb-row ${ev.state}">
+      <span class="fb-status">${sym}</span>
+      <div class="fb-main">
+        <div class="fb-top">
+          <span class="fb-name">${cfg.label}</span>
+          <span class="fb-value">${ev.valueText}</span>
+        </div>
+        ${bar}
+        ${tip}
+      </div>
+    </li>`;
+}
+
+function rowNA(cfg, reason) {
+  return `
+    <li class="fb-row na">
+      <span class="fb-status">–</span>
+      <div class="fb-main">
+        <div class="fb-top"><span class="fb-name">${cfg.label}</span></div>
+        <div class="fb-na-reason">${reason}</div>
+      </div>
+    </li>`;
+}
+
+function renderAnalysis(result) {
+  els.resultsPlaceholder.hidden = true;
+  els.analysisResult.hidden = false;
+
+  let totalW = 0, totalS = 0;
+  const rows = [];
+  for (const cfg of METRICS) {
+    const active = cfg.angle === "both" || cfg.angle === selectedAngle;
+    const value = result[cfg.key];
+    if (!active) {
+      rows.push(rowNA(cfg, "Not reliable from this camera angle."));
+      continue;
+    }
+    if (value == null) {
+      rows.push(rowNA(cfg, "Needs a video clip (motion required)."));
+      continue;
+    }
+    const ev = evalMetric(cfg, value);
+    const w = WEIGHTS[cfg.key] || 1;
+    totalW += w;
+    totalS += ev.score * w;
+    rows.push(rowHTML(cfg, value, ev));
+  }
+  els.feedbackList.innerHTML = rows.join("");
+
+  const score = totalW ? Math.round(totalS / totalW) : 0;
+  const verdict = verdictFor(score);
+  els.scoreNum.textContent = score;
+  els.scoreVerdict.textContent = verdict.text;
+  els.scorecard.className = `scorecard ${verdict.cls}`;
+}
+
+/* ---------------- Progress UI ---------------- */
+function showProgress(frac) {
+  els.progress.hidden = false;
+  const pctV = Math.round(frac * 100);
+  els.progressFill.style.width = `${pctV}%`;
+  els.progressLabel.textContent = `Estimating pose… ${pctV}%`;
+}
+function hideProgress() {
+  els.progress.hidden = true;
+  els.progressFill.style.width = "0%";
+}
+
+/* ---------------- Misc UI ---------------- */
+function setBusy(busy) {
+  els.analyzeBtn.disabled = busy;
+  els.analyzeBtn.textContent = busy ? "Analyzing…" : "Run analysis";
+}
+
+function setPlaceholder(text) {
+  const p = els.resultsPlaceholder.querySelector("p");
+  if (p) p.textContent = text;
+}
+
+function showNoPose() {
+  els.analysisResult.hidden = true;
+  els.resultsPlaceholder.hidden = false;
+  setPlaceholder("No pose detected — try a clearer, full-body shot.");
+}
+
+initLandmarker();
