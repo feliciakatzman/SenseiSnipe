@@ -1,4 +1,4 @@
-// Hockey Poser — fully client-side pose analysis with MediaPipe.
+// SenseiSnipe — fully client-side pose analysis with MediaPipe.
 // No backend: the model runs entirely in the browser. The .task model file
 // is self-hosted in ./models, the WASM runtime loads from a CDN.
 //
