@@ -724,9 +724,22 @@ function renderAnalysis(result) {
 
   const score = totalW ? Math.round(totalS / totalW) : 0;
   const verdict = verdictFor(score);
-  els.scoreNum.textContent = score;
+  countUp(els.scoreNum, score);
   els.scoreVerdict.textContent = verdict.text;
   els.scorecard.className = `scorecard ${verdict.cls}`;
+}
+
+// Animate a number from 0 up to `target` (broadcast score reveal).
+function countUp(el, target, ms = 900) {
+  const start = performance.now();
+  function tick(now) {
+    const t = Math.min(1, (now - start) / ms);
+    const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
+    el.textContent = Math.round(target * eased);
+    if (t < 1) requestAnimationFrame(tick);
+    else el.textContent = target;
+  }
+  requestAnimationFrame(tick);
 }
 
 /* ---------------- Progress UI ---------------- */
