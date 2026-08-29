@@ -43,8 +43,9 @@ body {
   background:
     radial-gradient(40% 50% at 16% 22%, rgba(61, 155, 255, 0.42), transparent 70%),
     radial-gradient(42% 52% at 84% 16%, rgba(88, 211, 255, 0.34), transparent 70%),
-    radial-gradient(34% 44% at 60% 58%, rgba(138, 241, 255, 0.20), transparent 70%),
-    radial-gradient(30% 40% at 90% 72%, rgba(255, 59, 82, 0.14), transparent 70%);
+    radial-gradient(34% 44% at 60% 58%, rgba(138, 241, 255, 0.18), transparent 70%),
+    radial-gradient(32% 42% at 88% 70%, rgba(255, 59, 82, 0.22), transparent 70%),
+    radial-gradient(26% 36% at 40% 88%, rgba(255, 59, 82, 0.12), transparent 70%);
   filter: blur(44px);
   animation: drift 16s ease-in-out infinite alternate;
   pointer-events: none;
@@ -68,9 +69,9 @@ main, .nav, .foot { position: relative; z-index: 1; }
 }
 .brand { display: flex; align-items: center; gap: 10px; font-family: "Space Grotesk", sans-serif; }
 .brand-mark {
-  color: var(--accent);
+  color: var(--accent-pink);
   font-size: 18px;
-  filter: drop-shadow(0 0 10px rgba(46, 230, 197, 0.6));
+  filter: drop-shadow(0 0 10px rgba(255, 59, 82, 0.65));
 }
 .brand-name { font-weight: 700; font-size: 19px; letter-spacing: -0.3px; }
 .brand-name span {
@@ -85,7 +86,7 @@ main, .nav, .foot { position: relative; z-index: 1; }
   font-weight: 500;
   transition: color 0.2s;
 }
-.nav-links a:hover { color: var(--text); }
+.nav-links a:hover { color: var(--accent-pink); }
 
 .status-pill {
   display: inline-flex;
@@ -375,7 +376,8 @@ main, .nav, .foot { position: relative; z-index: 1; }
   background: var(--brand);
   box-shadow: 0 0 8px rgba(61, 155, 255, 0.6);
 }
-.pv-row:nth-child(2n) .pv-dot { background: var(--accent); box-shadow: 0 0 8px rgba(138, 241, 255, 0.6); }
+.pv-row:nth-child(3n + 2) .pv-dot { background: var(--accent); box-shadow: 0 0 8px rgba(138, 241, 255, 0.6); }
+.pv-row:nth-child(3n + 3) .pv-dot { background: var(--accent-pink); box-shadow: 0 0 8px rgba(255, 59, 82, 0.6); }
 .pv-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pv-name {
   font-size: 11.5px; font-weight: 700;
@@ -383,6 +385,19 @@ main, .nav, .foot { position: relative; z-index: 1; }
   color: var(--ice);
 }
 .pv-desc { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.preview-hint {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--accent-pink);
+  background: rgba(255, 59, 82, 0.08);
+  border: 1px dashed rgba(255, 59, 82, 0.4);
+}
 
 /* Camera angle selector */
 .angle-select {
@@ -460,6 +475,12 @@ main, .nav, .foot { position: relative; z-index: 1; }
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid var(--panel-border);
   border-left: 3px solid var(--muted);
+  animation: fbIn 0.4s ease both;
+}
+.scorecard { animation: fbIn 0.4s ease both; }
+@keyframes fbIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 .fb-row.good { border-left-color: var(--accent-green); }
 .fb-row.warn { border-left-color: var(--accent-pink); }
@@ -579,6 +600,16 @@ main, .nav, .foot { position: relative; z-index: 1; }
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+/* Rink center-line accent under section headings */
+.how h2::after, .metrics-info h2::after {
+  content: "";
+  display: block;
+  width: 46px; height: 3px;
+  margin: 14px auto 0;
+  border-radius: 3px;
+  background: var(--accent-pink);
+  box-shadow: 0 0 12px rgba(255, 59, 82, 0.6);
 }
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
 @media (max-width: 880px) { .steps { grid-template-columns: 1fr 1fr; } }

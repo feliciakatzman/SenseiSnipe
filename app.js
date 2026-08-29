@@ -157,6 +157,8 @@ function setResultsBlank(blank) {
   els.angleSelect.hidden = blank;
   els.analysisResult.hidden = true;
   els.resultsPlaceholder.hidden = false;
+  const hint = document.getElementById("previewHint");
+  if (hint) hint.hidden = !blank;
 }
 
 // List (from METRICS) of what the analysis grades — shown before any result.
@@ -172,7 +174,8 @@ function renderPreview() {
   els.resultsPlaceholder.innerHTML = `
     <p class="ph-msg" id="phMsg" hidden></p>
     <div class="preview-intro">The analysis will grade your shot on</div>
-    <ul class="preview-list">${rows}</ul>`;
+    <ul class="preview-list">${rows}</ul>
+    <div class="preview-hint" id="previewHint">Add a clip to begin</div>`;
 }
 
 /* ---------------- File handling ---------------- */
@@ -714,6 +717,10 @@ function renderAnalysis(result) {
     rows.push(rowHTML(cfg, value, ev));
   }
   els.feedbackList.innerHTML = rows.join("");
+  // Stagger the rows so results appear to fill in one by one.
+  [...els.feedbackList.children].forEach((li, i) => {
+    li.style.animationDelay = `${i * 65}ms`;
+  });
 
   const score = totalW ? Math.round(totalS / totalW) : 0;
   const verdict = verdictFor(score);
