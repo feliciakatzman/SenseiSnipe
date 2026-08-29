@@ -104,6 +104,10 @@ const els = {
   angleSelect: document.getElementById("angleSelect"),
   shotSelect: document.getElementById("shotSelect"),
   copyBtn: document.getElementById("copyBtn"),
+  history: document.getElementById("history"),
+  sparkline: document.getElementById("sparkline"),
+  historyList: document.getElementById("historyList"),
+  clearHistoryBtn: document.getElementById("clearHistoryBtn"),
   resultsPlaceholder: document.getElementById("resultsPlaceholder"),
   analysisResult: document.getElementById("analysisResult"),
   scorecard: document.getElementById("scorecard"),
@@ -121,6 +125,7 @@ let processing = false;
 let selectedAngle = "side";
 let selectedShot = "wrist";
 let lastResult = null; // so toggling camera angle / shot type re-renders without recompute
+let lastScore = 0;
 let poseFrames = []; // [{ t, landmarks }] sorted by time, for synced replay
 
 els.year.textContent = new Date().getFullYear();
@@ -321,6 +326,84 @@ els.copyBtn.addEventListener("click", async () => {
     els.copyBtn.textContent = "Copy failed";
   }
   setTimeout(() => (els.copyBtn.textContent = "Copy summary"), 1600);
+});
+
+/* ---------------- Shot history (localStorage) ---------------- */
+const HISTORY_KEY = "senseisnipe.history";
+
+function loadHistory() {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
+  } catch {
+    return [];
+  }
+}
+
+function saveShot(rec) {
+  const h = loadHistory();
+  h.push(rec);
+  while (h.length > 20) h.shift();
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(h));
+  } catch {
+    /* storage full / disabled — non-fatal */
+  }
+}
+
+function scoreClass(s) {
+  return s >= 60 ? "good" : s >= 40 ? "warn" : "bad";
+}
+
+function renderHistory() {
+  const h = loadHistory();
+  if (!h.length) {
+    els.history.hidden = true;
+    return;
+  }
+  els.history.hidden = false;
+
+  // Sparkline of scores over time.
+  const scores = h.map((r) => r.score);
+  const n = scores.length;
+  const pts = scores
+    .map((s, i) => {
+      const x = n === 1 ? 150 : (i / (n - 1)) * 296 + 2;
+      const y = 56 - (s / 100) * 52;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  const lastX = n === 1 ? 150 : 298;
+  const lastY = 56 - (scores[n - 1] / 100) * 52;
+  els.sparkline.innerHTML =
+    `<polyline points="${pts}" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<circle cx="${lastX}" cy="${lastY.toFixed(1)}" r="3" fill="var(--accent)"/>`;
+
+  // Most-recent-first list.
+  els.historyList.innerHTML = h
+    .slice()
+    .reverse()
+    .map((r) => {
+      const d = new Date(r.t);
+      const when = `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      return `
+        <li class="hist-row">
+          <span class="hist-score ${scoreClass(r.score)}">${r.score}</span>
+          <span class="hist-meta">
+            <span class="hist-shot">${r.shot} · ${r.angle}-on</span>
+            <span class="hist-date">${when}</span>
+          </span>
+        </li>`;
+    })
+    .join("");
+}
+
+els.clearHistoryBtn.addEventListener("click", () => {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
+  } catch {
+    /* ignore */
+  }
+  renderHistory();
 });
 
 /* ---------------- Overlay drawing ---------------- */
@@ -610,6 +693,8 @@ async function runAnalysis() {
     if (result._angle) setAngle(result._angle, true);
     lastResult = result;
     renderAnalysis(result);
+    saveShot({ t: Date.now(), score: lastScore, shot: selectedShot, angle: selectedAngle });
+    renderHistory();
   } catch (err) {
     console.error(err);
     setPlaceholder("Something went wrong during analysis. Check the console.");
@@ -781,6 +866,7 @@ function renderAnalysis(result) {
   });
 
   const score = totalW ? Math.round(totalS / totalW) : 0;
+  lastScore = score;
   const verdict = verdictFor(score);
   countUp(els.scoreNum, score);
   els.scoreVerdict.textContent = verdict.text;
@@ -834,3 +920,4 @@ function showNoPose() {
 setStatus("ok", "Ready");
 renderPreview();
 setResultsBlank(true);
+renderHistory();
