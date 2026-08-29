@@ -41,7 +41,7 @@ const METRICS = [
   },
   {
     key: "knee", label: "Leg loading (knee bend)", unit: "°", angle: "both",
-    disp: [90, 180], good: [90, 140], soft: 40,
+    disp: [70, 180], good: [90, 140], soft: 40,
     desc: "How deeply you load your legs.",
     tip: "Bend your knees more to load your legs — power starts from the ground up.",
   },
@@ -65,7 +65,7 @@ const METRICS = [
   },
   {
     key: "wristspeed", label: "Wrist snap speed", unit: "m/s", angle: "both",
-    disp: [0, 10], good: [4, 10], soft: 4,
+    disp: [0, 14], good: [4, 10], soft: 4,
     desc: "Peak wrist speed at the moment of release.",
     tip: "Snap your wrists hard through the release — the last flick is where puck speed comes from.",
   },
@@ -78,6 +78,13 @@ const METRICS = [
 
 const WEIGHTS = {
   weight: 1.5, sequence: 1.5, wristspeed: 1.2, knee: 1, rotation: 1, follow: 1, stance: 0.8,
+};
+
+// Per-shot-type target overrides (only where the ideal differs from a wrist shot).
+const SHOT_TYPES = {
+  wrist: {},
+  snap: { follow: [130, 180], wristspeed: [5, 12] },
+  slap: { weight: [55, 100], knee: [80, 130], follow: [150, 180], wristspeed: [3, 10] },
 };
 
 const els = {
@@ -95,6 +102,8 @@ const els = {
   progressFill: document.getElementById("progressFill"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   angleSelect: document.getElementById("angleSelect"),
+  shotSelect: document.getElementById("shotSelect"),
+  copyBtn: document.getElementById("copyBtn"),
   resultsPlaceholder: document.getElementById("resultsPlaceholder"),
   analysisResult: document.getElementById("analysisResult"),
   scorecard: document.getElementById("scorecard"),
@@ -110,7 +119,8 @@ let drawingUtils = null;
 let currentFile = null;
 let processing = false;
 let selectedAngle = "side";
-let lastResult = null; // so toggling camera angle re-renders without recompute
+let selectedShot = "wrist";
+let lastResult = null; // so toggling camera angle / shot type re-renders without recompute
 let poseFrames = []; // [{ t, landmarks }] sorted by time, for synced replay
 
 els.year.textContent = new Date().getFullYear();
@@ -155,6 +165,7 @@ function setStatus(state, label) {
 function setResultsBlank(blank) {
   els.analyzeBtn.hidden = blank;
   els.angleSelect.hidden = blank;
+  els.shotSelect.hidden = blank;
   els.analysisResult.hidden = true;
   els.resultsPlaceholder.hidden = false;
   const hint = document.getElementById("previewHint");
@@ -264,6 +275,52 @@ els.angleSelect.querySelectorAll("button").forEach((btn) => {
     setAngle(btn.dataset.angle, false);
     if (lastResult) renderAnalysis(lastResult);
   });
+});
+
+/* ---------------- Shot-type selector ---------------- */
+els.shotSelect.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedShot = btn.dataset.shot;
+    els.shotSelect
+      .querySelectorAll("button")
+      .forEach((b) => b.classList.toggle("active", b === btn));
+    if (lastResult) renderAnalysis(lastResult);
+  });
+});
+
+// Effective target range for a metric given the selected shot type.
+function goodFor(cfg) {
+  const o = SHOT_TYPES[selectedShot];
+  return (o && o[cfg.key]) || cfg.good;
+}
+
+/* ---------------- Copy summary ---------------- */
+function buildSummary() {
+  if (!lastResult) return "";
+  const lines = [
+    `SenseiSnipe — ${els.scoreNum.textContent}/100 (${els.scoreVerdict.textContent})`,
+    `${selectedShot} shot · ${selectedAngle}-on`,
+    "",
+  ];
+  for (const cfg of METRICS) {
+    const active = cfg.angle === "both" || cfg.angle === selectedAngle;
+    const v = lastResult[cfg.key];
+    if (!active || v == null) continue;
+    const ev = evalMetric({ ...cfg, good: goodFor(cfg) }, v);
+    lines.push(`${ev.state === "good" ? "✓" : "✗"} ${cfg.label}: ${ev.valueText}`);
+  }
+  lines.push("", "https://feliciakatzman.github.io/SenseiSnipe/");
+  return lines.join("\n");
+}
+
+els.copyBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(buildSummary());
+    els.copyBtn.textContent = "Copied!";
+  } catch {
+    els.copyBtn.textContent = "Copy failed";
+  }
+  setTimeout(() => (els.copyBtn.textContent = "Copy summary"), 1600);
 });
 
 /* ---------------- Overlay drawing ---------------- */
@@ -710,11 +767,12 @@ function renderAnalysis(result) {
       rows.push(rowNA(cfg, "Needs a video clip (motion required)."));
       continue;
     }
-    const ev = evalMetric(cfg, value);
+    const eff = { ...cfg, good: goodFor(cfg) };
+    const ev = evalMetric(eff, value);
     const w = WEIGHTS[cfg.key] || 1;
     totalW += w;
     totalS += ev.score * w;
-    rows.push(rowHTML(cfg, value, ev));
+    rows.push(rowHTML(eff, value, ev));
   }
   els.feedbackList.innerHTML = rows.join("");
   // Stagger the rows so results appear to fill in one by one.
