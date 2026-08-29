@@ -143,6 +143,14 @@ function setStatus(state, label) {
   els.apiStatus.innerHTML = `<span class="dot"></span> ${label}`;
 }
 
+// Blank the analysis panel (no controls, no placeholder) until a clip is added.
+function setResultsBlank(blank) {
+  els.analyzeBtn.hidden = blank;
+  els.angleSelect.hidden = blank;
+  els.resultsPlaceholder.hidden = blank;
+  if (blank) els.analysisResult.hidden = true;
+}
+
 /* ---------------- File handling ---------------- */
 function showPreview(file) {
   currentFile = file;
@@ -156,7 +164,8 @@ function showPreview(file) {
   els.previewImg.hidden = isVideo;
   els.previewVideo.hidden = !isVideo;
   els.analysisResult.hidden = true;
-  els.resultsPlaceholder.hidden = false;
+  setResultsBlank(false);
+  setPlaceholder("Press Run analysis to grade this shot.");
   clearOverlay();
 
   if (isVideo) {
@@ -178,9 +187,7 @@ function resetUpload() {
   els.uploadEmpty.hidden = false;
   els.previewWrap.hidden = true;
   els.analyzeBtn.disabled = true;
-  els.analysisResult.hidden = true;
-  els.resultsPlaceholder.hidden = false;
-  setPlaceholder("Upload a shot and run the analysis to see pose feedback here.");
+  setResultsBlank(true);
   clearOverlay();
 }
 
@@ -720,3 +727,4 @@ function showNoPose() {
 }
 
 setStatus("ok", "Ready");
+setResultsBlank(true);
