@@ -110,8 +110,17 @@ els.year.textContent = new Date().getFullYear();
 const ctx = els.overlay.getContext("2d");
 drawingUtils = new DrawingUtils(ctx);
 
-/* ---------------- Model loading ---------------- */
-async function initLandmarker() {
+/* ---------------- Model loading (lazy) ---------------- */
+let modelPromise = null;
+
+// Load the model on demand (first upload / analyze), not on page load — keeps
+// initial load fast and avoids spinning up WebGL before it's needed.
+function ensureModel() {
+  if (!modelPromise) modelPromise = loadLandmarker();
+  return modelPromise;
+}
+
+async function loadLandmarker() {
   setStatus("loading", "Loading model…");
   try {
     const vision = await FilesetResolver.forVisionTasks(WASM_URL);
@@ -121,11 +130,12 @@ async function initLandmarker() {
       numPoses: 1,
     });
     setStatus("ok", "Model ready");
-    if (currentFile) els.analyzeBtn.disabled = false;
   } catch (err) {
     console.error(err);
     setStatus("down", "Model failed to load");
+    modelPromise = null; // allow a retry on the next attempt
   }
+  return landmarker;
 }
 
 function setStatus(state, label) {
@@ -156,7 +166,8 @@ function showPreview(file) {
     els.previewImg.src = url;
     els.previewVideo.removeAttribute("src");
   }
-  els.analyzeBtn.disabled = !landmarker;
+  els.analyzeBtn.disabled = false;
+  ensureModel(); // warm up in the background so analysis is ready on click
 }
 
 function resetUpload() {
@@ -490,9 +501,14 @@ function verdictFor(score) {
 els.analyzeBtn.addEventListener("click", runAnalysis);
 
 async function runAnalysis() {
-  if (!currentFile || !landmarker || processing) return;
+  if (!currentFile || processing) return;
   setBusy(true);
   try {
+    await ensureModel();
+    if (!landmarker) {
+      setPlaceholder("Model failed to load — check your connection and retry.");
+      return;
+    }
     const isVideo = currentFile.type.startsWith("video/");
     const result = isVideo ? await analyzeVideo() : await analyzeImage();
     if (!result) {
@@ -703,4 +719,4 @@ function showNoPose() {
   setPlaceholder("No pose detected — try a clearer, full-body shot.");
 }
 
-initLandmarker();
+setStatus("ok", "Ready");
