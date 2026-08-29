@@ -36,35 +36,42 @@ const METRICS = [
   {
     key: "weight", label: "Weight transfer", unit: "%", angle: "side",
     disp: [0, 100], good: [45, 100], soft: 45,
+    desc: "Whether you shift onto your front foot through the shot.",
     tip: "Drive off your back leg and shift your weight onto the front foot through the shot.",
   },
   {
     key: "knee", label: "Leg loading (knee bend)", unit: "°", angle: "both",
     disp: [90, 180], good: [90, 140], soft: 40,
+    desc: "How deeply you load your legs.",
     tip: "Bend your knees more to load your legs — power starts from the ground up.",
   },
   {
     key: "stance", label: "Stance width", unit: "× sh", angle: "both",
     disp: [0.5, 2.5], good: [1.3, 2.2], soft: 0.8,
+    desc: "How wide and stable your base is.",
     tip: "Widen your base for a more stable, powerful platform.",
   },
   {
     key: "rotation", label: "Hip–shoulder rotation", unit: "°", angle: "front",
     disp: [0, 90], good: [20, 90], soft: 30,
+    desc: "How much your hips and shoulders turn through the shot.",
     tip: "Rotate your hips and shoulders through the puck instead of staying square.",
   },
   {
     key: "follow", label: "Follow-through", unit: "°", angle: "side",
     disp: [90, 180], good: [150, 180], soft: 60,
+    desc: "How fully your arms extend and finish.",
     tip: "Extend your arms and finish high, pointing at your target.",
   },
   {
     key: "wristspeed", label: "Wrist snap speed", unit: "m/s", angle: "both",
     disp: [0, 10], good: [4, 10], soft: 4,
+    desc: "Peak wrist speed at the moment of release.",
     tip: "Snap your wrists hard through the release — the last flick is where puck speed comes from.",
   },
   {
     key: "sequence", label: "Kinetic sequence", angle: "both", bool: true,
+    desc: "Whether your hips lead your hands (power comes last).",
     tip: "Start the shot with your hips and legs — let your hands snap last.",
   },
 ];
@@ -143,12 +150,29 @@ function setStatus(state, label) {
   els.apiStatus.innerHTML = `<span class="dot"></span> ${label}`;
 }
 
-// Blank the analysis panel (no controls, no placeholder) until a clip is added.
+// Before a clip is analyzed the panel shows a preview of what will be graded.
+// With no clip yet, the run button and angle selector stay hidden.
 function setResultsBlank(blank) {
   els.analyzeBtn.hidden = blank;
   els.angleSelect.hidden = blank;
-  els.resultsPlaceholder.hidden = blank;
-  if (blank) els.analysisResult.hidden = true;
+  els.analysisResult.hidden = true;
+  els.resultsPlaceholder.hidden = false;
+}
+
+// List (from METRICS) of what the analysis grades — shown before any result.
+function renderPreview() {
+  const rows = METRICS.map((cfg) => `
+    <li class="pv-row">
+      <span class="pv-dot"></span>
+      <div class="pv-text">
+        <span class="pv-name">${cfg.label}</span>
+        <span class="pv-desc">${cfg.desc}</span>
+      </div>
+    </li>`).join("");
+  els.resultsPlaceholder.innerHTML = `
+    <p class="ph-msg" id="phMsg" hidden></p>
+    <div class="preview-intro">The analysis will grade your shot on</div>
+    <ul class="preview-list">${rows}</ul>`;
 }
 
 /* ---------------- File handling ---------------- */
@@ -188,6 +212,7 @@ function resetUpload() {
   els.previewWrap.hidden = true;
   els.analyzeBtn.disabled = true;
   setResultsBlank(true);
+  setPlaceholder("");
   clearOverlay();
 }
 
@@ -716,8 +741,10 @@ function setBusy(busy) {
 }
 
 function setPlaceholder(text) {
-  const p = els.resultsPlaceholder.querySelector("p");
-  if (p) p.textContent = text;
+  const p = document.getElementById("phMsg");
+  if (!p) return;
+  p.textContent = text || "";
+  p.hidden = !text;
 }
 
 function showNoPose() {
@@ -727,4 +754,5 @@ function showNoPose() {
 }
 
 setStatus("ok", "Ready");
+renderPreview();
 setResultsBlank(true);
