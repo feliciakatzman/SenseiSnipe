@@ -59,13 +59,18 @@ const METRICS = [
     tip: "Extend your arms and finish high, pointing at your target.",
   },
   {
+    key: "wristspeed", label: "Wrist snap speed", unit: "m/s", angle: "both",
+    disp: [0, 10], good: [4, 10], soft: 4,
+    tip: "Snap your wrists hard through the release — the last flick is where puck speed comes from.",
+  },
+  {
     key: "sequence", label: "Kinetic sequence", angle: "both", bool: true,
     tip: "Start the shot with your hips and legs — let your hands snap last.",
   },
 ];
 
 const WEIGHTS = {
-  weight: 1.5, sequence: 1.5, knee: 1, rotation: 1, follow: 1, stance: 0.8,
+  weight: 1.5, sequence: 1.5, wristspeed: 1.2, knee: 1, rotation: 1, follow: 1, stance: 0.8,
 };
 
 const els = {
@@ -198,12 +203,19 @@ els.resetBtn.addEventListener("click", resetUpload);
 els.dropzone.addEventListener("drop", (e) => handleFiles(e.dataTransfer.files));
 
 /* ---------------- Camera angle selector ---------------- */
+// `auto` = set by auto-detection; a manual click turns the auto label off.
+function setAngle(a, auto) {
+  selectedAngle = a;
+  els.angleSelect
+    .querySelectorAll("button")
+    .forEach((b) => b.classList.toggle("active", b.dataset.angle === a));
+  const lbl = els.angleSelect.querySelector(".angle-lbl");
+  if (lbl) lbl.textContent = auto ? "Camera angle (auto)" : "Camera angle";
+}
+
 els.angleSelect.querySelectorAll("button").forEach((btn) => {
   btn.addEventListener("click", () => {
-    selectedAngle = btn.dataset.angle;
-    els.angleSelect
-      .querySelectorAll("button")
-      .forEach((b) => b.classList.toggle("active", b === btn));
+    setAngle(btn.dataset.angle, false);
     if (lastResult) renderAnalysis(lastResult);
   });
 });
@@ -376,11 +388,75 @@ function computeSequence(frames) {
   return hipT <= wrT;
 }
 
+// Auto-detect camera view from 3D shoulder geometry. Side-on: the shoulders
+// are separated in depth (z); front-on: separated across the image (x).
+function detectCameraAngle(frames) {
+  const ratios = [];
+  for (const f of frames) {
+    const W = f.world;
+    if (!W) continue;
+    const xs = Math.abs(W[LM.L_SH].x - W[LM.R_SH].x);
+    const zs = Math.abs(W[LM.L_SH].z - W[LM.R_SH].z);
+    if (xs + zs < 1e-6) continue;
+    ratios.push(zs / (xs + zs));
+  }
+  if (!ratios.length) return null;
+  ratios.sort((a, b) => a - b);
+  const median = ratios[Math.floor(ratios.length / 2)];
+  return median > 0.5 ? "side" : "front";
+}
+
+// Peak wrist speed at release. The coarse pass finds the release moment; we
+// then re-sample a short window around it at fine time steps for a truer read
+// of the fast wrist snap (which the 15 fps coarse pass under-samples).
+async function measureWristSpeed(v, frames, dur) {
+  if (frames.length < 3) return null;
+
+  // Active wrist = the one that travels most (in 3D).
+  let pathL = 0, pathR = 0;
+  for (let i = 1; i < frames.length; i++) {
+    pathL += dist3d(frames[i].world[LM.L_WR], frames[i - 1].world[LM.L_WR]);
+    pathR += dist3d(frames[i].world[LM.R_WR], frames[i - 1].world[LM.R_WR]);
+  }
+  const wr = pathR >= pathL ? LM.R_WR : LM.L_WR;
+
+  // Coarse release time = frame of max wrist speed.
+  let releaseT = frames[Math.floor(frames.length / 2)].t, best = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const dt = frames[i].t - frames[i - 1].t || 1e-3;
+    const s = dist3d(frames[i].world[wr], frames[i - 1].world[wr]) / dt;
+    if (s > best) { best = s; releaseT = frames[i].t; }
+  }
+
+  // Dense re-sample around the release window.
+  const half = 0.14; // seconds each side
+  const N = 9;
+  const dense = [];
+  for (let i = 0; i < N; i++) {
+    const t = clamp(releaseT - half + 2 * half * (i / (N - 1)), 0, dur);
+    await seekTo(v, t);
+    const res = landmarker.detect(v);
+    if (res.worldLandmarks && res.worldLandmarks.length) {
+      dense.push({ t, w: res.worldLandmarks[0][wr] });
+    }
+    showProgress(0.9 + 0.1 * ((i + 1) / N), "Refining release…");
+  }
+
+  let peak = 0;
+  for (let i = 1; i < dense.length; i++) {
+    const dt = dense[i].t - dense[i - 1].t || 1e-3;
+    const s = dist3d(dense[i].w, dense[i - 1].w) / dt;
+    if (s > peak) peak = s;
+  }
+  return peak;
+}
+
 /* ---------------- Metric evaluation (basis of comparison) ---------------- */
 function fmtVal(cfg, v) {
   if (cfg.unit === "× sh") return `${v.toFixed(1)}× sh`;
   if (cfg.unit === "%") return `${Math.round(v)}%`;
   if (cfg.unit === "°") return `${Math.round(v)}°`;
+  if (cfg.unit === "m/s") return `${v.toFixed(1)} m/s`;
   return String(Math.round(v));
 }
 
@@ -423,6 +499,7 @@ async function runAnalysis() {
       showNoPose();
       return;
     }
+    if (result._angle) setAngle(result._angle, true);
     lastResult = result;
     renderAnalysis(result);
   } catch (err) {
@@ -446,7 +523,7 @@ async function analyzeImage() {
   // Motion-based metrics need a video.
   return {
     knee: m.knee, stance: m.stance, rotation: m.twist, follow: m.armExt,
-    weight: null, sequence: null,
+    weight: null, sequence: null, wristspeed: null,
   };
 }
 
@@ -463,25 +540,35 @@ async function analyzeVideo() {
   const frames = [];
   const samples = [];
 
+  // Coarse pass across the whole clip (0–90% of the progress bar).
   for (let i = 0; i < count; i++) {
     const t = (dur * i) / (count - 1);
     await seekTo(v, t);
     const res = landmarker.detect(v);
     if (res.landmarks && res.landmarks.length) {
-      frames.push({ t, landmarks: res.landmarks[0] });
+      frames.push({ t, landmarks: res.landmarks[0], world: res.worldLandmarks[0] });
       samples.push(poseMechanics(res.worldLandmarks[0], res.landmarks[0]));
     }
-    showProgress((i + 1) / count);
+    showProgress(0.9 * ((i + 1) / count));
   }
 
   poseFrames = frames;
+
+  if (!samples.length) {
+    processing = false;
+    hideProgress();
+    return null;
+  }
+
+  // Dense pass around the release for a truer wrist snap (90–100%).
+  const wristspeed = await measureWristSpeed(v, frames, dur);
+  const detectedAngle = detectCameraAngle(frames);
+
   processing = false;
   hideProgress();
 
   await seekTo(v, 0);
   drawAtVideoTime(0);
-
-  if (!samples.length) return null;
 
   // Aggregate across the motion: deepest knee bend, widest base, peak rotation,
   // fullest follow-through, plus the motion-only metrics.
@@ -492,6 +579,8 @@ async function analyzeVideo() {
     follow: Math.max(...samples.map((s) => s.armExt)),
     weight: computeWeightTransfer(frames),
     sequence: computeSequence(frames),
+    wristspeed,
+    _angle: detectedAngle,
   };
 }
 
@@ -586,11 +675,11 @@ function renderAnalysis(result) {
 }
 
 /* ---------------- Progress UI ---------------- */
-function showProgress(frac) {
+function showProgress(frac, label) {
   els.progress.hidden = false;
   const pctV = Math.round(frac * 100);
   els.progressFill.style.width = `${pctV}%`;
-  els.progressLabel.textContent = `Estimating pose… ${pctV}%`;
+  els.progressLabel.textContent = `${label || "Estimating pose…"} ${pctV}%`;
 }
 function hideProgress() {
   els.progress.hidden = true;

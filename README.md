@@ -46,9 +46,12 @@ Then visit http://localhost:5500
   - **Stance width** — ankle spread relative to shoulder width
   - **Hip–shoulder rotation** — torso twist
   - **Follow-through** — extension of the raised arm
+  - **Wrist snap speed** — peak wrist velocity at release (the release window is
+    re-sampled at fine time steps for a truer read of the fast snap)
   - **Kinetic sequence** — do the hips lead the hands?
-- A camera-angle selector keeps metrics honest by only scoring those reliable
-  from the chosen view (side-on / front-on).
+- The **camera angle is auto-detected** from 3D shoulder geometry (side-on vs
+  front-on) and can be overridden manually. Metrics are only scored when the
+  view supports them, keeping the numbers honest.
 
 > The target ranges live in the `METRICS` array at the top of `app.js` — tune
 > them for your sport and angle.
