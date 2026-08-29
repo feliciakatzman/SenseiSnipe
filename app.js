@@ -114,6 +114,7 @@ const els = {
   scoreNum: document.getElementById("scoreNum"),
   scoreVerdict: document.getElementById("scoreVerdict"),
   feedbackList: document.getElementById("feedbackList"),
+  jumpHint: document.getElementById("jumpHint"),
   apiStatus: document.getElementById("apiStatus"),
   year: document.getElementById("year"),
 };
@@ -328,6 +329,17 @@ els.copyBtn.addEventListener("click", async () => {
   setTimeout(() => (els.copyBtn.textContent = "Copy summary"), 1600);
 });
 
+/* ---------------- Jump to a metric's key frame ---------------- */
+els.feedbackList.addEventListener("click", (e) => {
+  const li = e.target.closest(".fb-row.clickable");
+  if (!li || li.dataset.time == null) return;
+  const t = parseFloat(li.dataset.time);
+  if (!isFinite(t)) return;
+  els.previewVideo.pause();
+  els.previewVideo.currentTime = t; // the "seeked" listener redraws the pose
+  els.previewVideo.scrollIntoView({ block: "center", behavior: "smooth" });
+});
+
 /* ---------------- Shot history (localStorage) ---------------- */
 const HISTORY_KEY = "senseisnipe.history";
 
@@ -430,12 +442,12 @@ function drawSkeleton(landmarks) {
   clearOverlay();
   if (!landmarks) return;
   drawingUtils.drawConnectors(landmarks, PoseLandmarker.POSE_CONNECTIONS, {
-    color: "#5b8cff",
+    color: "#3d9bff",
     lineWidth: 4,
   });
   drawingUtils.drawLandmarks(landmarks, {
-    color: "#2ee6c5",
-    fillColor: "#2ee6c5",
+    color: "#8af1ff",
+    fillColor: "#8af1ff",
     lineWidth: 1,
     radius: 4,
   });
@@ -634,7 +646,7 @@ async function measureWristSpeed(v, frames, dur) {
     const s = dist3d(dense[i].w, dense[i - 1].w) / dt;
     if (s > peak) peak = s;
   }
-  return peak;
+  return { peak, releaseT };
 }
 
 /* ---------------- Metric evaluation (basis of comparison) ---------------- */
@@ -754,7 +766,7 @@ async function analyzeVideo() {
   }
 
   // Dense pass around the release for a truer wrist snap (90–100%).
-  const wristspeed = await measureWristSpeed(v, frames, dur);
+  const ws = await measureWristSpeed(v, frames, dur);
   const detectedAngle = detectCameraAngle(frames);
 
   processing = false;
@@ -762,6 +774,25 @@ async function analyzeVideo() {
 
   await seekTo(v, 0);
   drawAtVideoTime(0);
+
+  // Find which frame produced each aggregate, so a metric row can jump there.
+  let iKnee = 0, iStance = 0, iRot = 0, iFollow = 0;
+  samples.forEach((s, i) => {
+    if (s.knee < samples[iKnee].knee) iKnee = i;
+    if (s.stance > samples[iStance].stance) iStance = i;
+    if (s.twist > samples[iRot].twist) iRot = i;
+    if (s.armExt > samples[iFollow].armExt) iFollow = i;
+  });
+  const release = ws ? ws.releaseT : frames[Math.floor(frames.length / 2)].t;
+  const keyTimes = {
+    knee: frames[iKnee].t,
+    stance: frames[iStance].t,
+    rotation: frames[iRot].t,
+    follow: frames[iFollow].t,
+    wristspeed: release,
+    weight: release,
+    sequence: release,
+  };
 
   // Aggregate across the motion: deepest knee bend, widest base, peak rotation,
   // fullest follow-through, plus the motion-only metrics.
@@ -772,8 +803,9 @@ async function analyzeVideo() {
     follow: Math.max(...samples.map((s) => s.armExt)),
     weight: computeWeightTransfer(frames),
     sequence: computeSequence(frames),
-    wristspeed,
+    wristspeed: ws ? ws.peak : null,
     _angle: detectedAngle,
+    _keyTimes: keyTimes,
   };
 }
 
@@ -860,10 +892,17 @@ function renderAnalysis(result) {
     rows.push(rowHTML(eff, value, ev));
   }
   els.feedbackList.innerHTML = rows.join("");
-  // Stagger the rows so results appear to fill in one by one.
+  // Stagger the rows, and make rows with a known key frame clickable-to-jump.
+  const keyTimes = result._keyTimes;
   [...els.feedbackList.children].forEach((li, i) => {
     li.style.animationDelay = `${i * 65}ms`;
+    const t = keyTimes && keyTimes[METRICS[i].key];
+    if (t != null && !li.classList.contains("na")) {
+      li.classList.add("clickable");
+      li.dataset.time = t;
+    }
   });
+  els.jumpHint.hidden = !keyTimes;
 
   const score = totalW ? Math.round(totalS / totalW) : 0;
   lastScore = score;

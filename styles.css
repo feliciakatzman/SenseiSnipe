@@ -478,7 +478,16 @@ main, .nav, .foot { position: relative; z-index: 1; }
 
 /* Feedback list — telecast metric rows */
 .copy-btn { width: 100%; margin-top: 12px; }
+.jump-hint {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
 .feedback { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.fb-row.clickable { cursor: pointer; transition: transform 0.15s, background 0.15s; }
+.fb-row.clickable:hover { transform: translateX(3px); background: rgba(125, 185, 255, 0.06); }
 .fb-row {
   display: flex;
   gap: 12px;
