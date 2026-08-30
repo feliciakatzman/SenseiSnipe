@@ -32,47 +32,50 @@ const LM = {
 // Metric definitions: target ranges are the "basis of comparison". A measured
 // value inside [good] reads as positive feedback; outside surfaces a tip.
 // `angle` marks which camera view the metric is reliable from.
+// Target zones below are practical starting ranges (defaults = wrist shot),
+// kept deliberately broad because single-camera pose has ~10-12° of joint-angle
+// error (worst in the transverse plane). Per-shot overrides live in SHOT_TYPES.
 const METRICS = [
   {
     key: "weight", label: "Weight transfer", unit: "%", angle: "side",
-    disp: [0, 100], good: [45, 100], soft: 45,
-    desc: "Whether you shift onto your front foot through the shot.",
-    tip: "Drive off your back leg and shift your weight onto the front foot through the shot.",
+    disp: [0, 100], good: [55, 70], soft: 30,
+    desc: "How far your weight sits over your front foot at release.",
+    tip: "Drive off your back leg and get onto your front foot through the shot.",
   },
   {
     key: "knee", label: "Leg loading (knee bend)", unit: "°", angle: "both",
-    disp: [70, 180], good: [90, 140], soft: 40,
-    desc: "How deeply you load your legs.",
+    disp: [0, 90], good: [25, 40], soft: 22,
+    desc: "How much you flex your knees to load your legs (0° = straight).",
     tip: "Bend your knees more to load your legs — power starts from the ground up.",
   },
   {
     key: "stance", label: "Stance width", unit: "× sh", angle: "both",
-    disp: [0.5, 2.5], good: [1.3, 2.2], soft: 0.8,
-    desc: "How wide and stable your base is.",
-    tip: "Widen your base for a more stable, powerful platform.",
+    disp: [0.8, 2.2], good: [1.1, 1.4], soft: 0.6,
+    desc: "How wide your base is, relative to shoulder width.",
+    tip: "Set a stable base a little wider than your shoulders.",
   },
   {
     key: "rotation", label: "Hip–shoulder rotation", unit: "°", angle: "front",
-    disp: [0, 90], good: [20, 90], soft: 30,
-    desc: "How much your hips and shoulders turn through the shot.",
-    tip: "Rotate your hips and shoulders through the puck instead of staying square.",
+    disp: [0, 90], good: [30, 50], soft: 28,
+    desc: "How much your trunk rotates (more rotation = more puck speed).",
+    tip: "Rotate your hips and shoulders away from the net, then fire through the puck.",
   },
   {
     key: "follow", label: "Follow-through", unit: "°", angle: "side",
-    disp: [90, 180], good: [150, 180], soft: 60,
-    desc: "How fully your arms extend and finish.",
-    tip: "Extend your arms and finish high, pointing at your target.",
+    disp: [90, 180], good: [120, 160], soft: 45,
+    desc: "How fully your arms extend through the finish.",
+    tip: "Extend through the puck and finish toward your target.",
   },
   {
     key: "wristspeed", label: "Wrist snap speed", unit: "m/s", angle: "both",
-    disp: [0, 14], good: [4, 10], soft: 4,
-    desc: "Peak wrist speed at the moment of release.",
-    tip: "Snap your wrists hard through the release — the last flick is where puck speed comes from.",
+    disp: [0, 14], good: [4, 9], soft: 4,
+    desc: "Approximate peak wrist speed at release — best read against your own trend.",
+    tip: "Snap your wrists hard through the release — that final flick drives puck speed.",
   },
   {
     key: "sequence", label: "Kinetic sequence", angle: "both", bool: true,
-    desc: "Whether your hips lead your hands (power comes last).",
-    tip: "Start the shot with your hips and legs — let your hands snap last.",
+    desc: "Whether power builds hips → shoulders → hands, in that order.",
+    tip: "Start with your hips, then shoulders, and let your hands fire last.",
   },
 ];
 
@@ -80,11 +83,16 @@ const WEIGHTS = {
   weight: 1.5, sequence: 1.5, wristspeed: 1.2, knee: 1, rotation: 1, follow: 1, stance: 0.8,
 };
 
-// Per-shot-type target overrides (only where the ideal differs from a wrist shot).
+// Per-shot-type target overrides (defaults above = wrist shot).
+// Snap = wrist-shot lower body but quicker/higher hand speed and less follow-through.
+// Slap = deepest load, widest stance, biggest rotation, longest finish.
 const SHOT_TYPES = {
   wrist: {},
-  snap: { follow: [130, 180], wristspeed: [5, 12] },
-  slap: { weight: [55, 100], knee: [80, 130], follow: [150, 180], wristspeed: [3, 10] },
+  snap: { rotation: [35, 55], follow: [110, 150], wristspeed: [6, 12] },
+  slap: {
+    weight: [60, 75], knee: [35, 50], stance: [1.3, 1.7],
+    rotation: [50, 75], follow: [130, 170], wristspeed: [6, 13],
+  },
 };
 
 const els = {
@@ -540,22 +548,32 @@ function poseMechanics(W, N) {
   return { knee, stance, twist, armExt };
 }
 
-// Weight transfer: horizontal travel of the hip-centre across the clip,
-// expressed in ankle-spans (uses normalized image coords; best side-on).
-function computeWeightTransfer(frames) {
-  if (frames.length < 2) return null;
-  let minX = Infinity, maxX = -Infinity, ankleSum = 0, n = 0;
+function frameNearest(frames, t) {
+  let best = frames[0], bd = Infinity;
   for (const f of frames) {
-    const L = f.landmarks;
-    const hipX = (L[LM.L_HIP].x + L[LM.R_HIP].x) / 2;
-    minX = Math.min(minX, hipX);
-    maxX = Math.max(maxX, hipX);
-    ankleSum += Math.abs(L[LM.L_AN].x - L[LM.R_AN].x);
-    n++;
+    const d = Math.abs(f.t - t);
+    if (d < bd) { bd = d; best = f; }
   }
-  const ankle = ankleSum / n;
-  if (!ankle) return 0;
-  return clamp(((maxX - minX) / ankle) * 100, 0, 100);
+  return best;
+}
+
+// Weight transfer: how far the hip-centre sits toward the FRONT foot at the
+// release frame, 0% (back foot) to 100% (front foot). The front foot is the one
+// in the direction the hips travel over the clip. Uses normalized image x
+// (best side-on, where the ankles are separated horizontally).
+function computeWeightTransfer(frames, releaseT) {
+  if (frames.length < 2) return null;
+  const hipX = (L) => (L[LM.L_HIP].x + L[LM.R_HIP].x) / 2;
+  const dir =
+    Math.sign(hipX(frames[frames.length - 1].landmarks) - hipX(frames[0].landmarks)) || 1;
+
+  const L = frameNearest(frames, releaseT).landmarks;
+  const ax = L[LM.L_AN].x, bx = L[LM.R_AN].x;
+  const front = dir >= 0 ? Math.max(ax, bx) : Math.min(ax, bx);
+  const back = dir >= 0 ? Math.min(ax, bx) : Math.max(ax, bx);
+  const span = front - back;
+  if (Math.abs(span) < 1e-4) return null; // feet not separated (e.g. front-on)
+  return clamp(((hipX(L) - back) / span) * 100, 0, 100);
 }
 
 // Kinetic sequence: do the hips reach peak speed before the hands?
@@ -658,13 +676,19 @@ function fmtVal(cfg, v) {
   return String(Math.round(v));
 }
 
+// 3-tier scoring to match the 🟢/🟡/🔴 bands: good ≥ 80% of target, needs-work
+// 60–80%, low < 60%.
+function tierState(score) {
+  return score >= 80 ? "good" : score >= 60 ? "warn" : "low";
+}
+
 function evalMetric(cfg, value) {
   if (value == null) return { state: "na" };
   if (cfg.bool) {
     return {
-      state: value ? "good" : "warn",
+      state: value ? "good" : "low",
       score: value ? 100 : 30,
-      valueText: value ? "Hips lead hands" : "Hands fire early",
+      valueText: value ? "Hips lead hands" : "Out of sequence",
     };
   }
   const [lo, hi] = cfg.good;
@@ -674,7 +698,7 @@ function evalMetric(cfg, value) {
     const d = value < lo ? lo - value : value - hi;
     score = clamp(100 - (d / cfg.soft) * 100, 0, 99);
   }
-  return { state: score >= 70 ? "good" : "warn", score, valueText: fmtVal(cfg, value) };
+  return { state: tierState(score), score, valueText: fmtVal(cfg, value) };
 }
 
 function verdictFor(score) {
@@ -725,9 +749,9 @@ async function analyzeImage() {
   if (!res.worldLandmarks || !res.worldLandmarks.length) return null;
   drawSkeleton(res.landmarks[0]);
   const m = poseMechanics(res.worldLandmarks[0], res.landmarks[0]);
-  // Motion-based metrics need a video.
+  // Motion-based metrics need a video. Knee reported as flexion (180° − joint).
   return {
-    knee: m.knee, stance: m.stance, rotation: m.twist, follow: m.armExt,
+    knee: 180 - m.knee, stance: m.stance, rotation: m.twist, follow: m.armExt,
     weight: null, sequence: null, wristspeed: null,
   };
 }
@@ -794,14 +818,14 @@ async function analyzeVideo() {
     sequence: release,
   };
 
-  // Aggregate across the motion: deepest knee bend, widest base, peak rotation,
-  // fullest follow-through, plus the motion-only metrics.
+  // Aggregate across the motion. Knee is reported as flexion (180° − joint
+  // angle), so deepest bend = the largest flexion at the min-joint-angle frame.
   return {
-    knee: Math.min(...samples.map((s) => s.knee)),
+    knee: 180 - Math.min(...samples.map((s) => s.knee)),
     stance: Math.max(...samples.map((s) => s.stance)),
     rotation: Math.max(...samples.map((s) => s.twist)),
     follow: Math.max(...samples.map((s) => s.armExt)),
-    weight: computeWeightTransfer(frames),
+    weight: computeWeightTransfer(frames, release),
     sequence: computeSequence(frames),
     wristspeed: ws ? ws.peak : null,
     _angle: detectedAngle,
@@ -827,7 +851,7 @@ function pct(cfg, x) {
 }
 
 function rowHTML(cfg, value, ev) {
-  const sym = ev.state === "good" ? "✓" : "!";
+  const sym = ev.state === "good" ? "✓" : ev.state === "warn" ? "!" : "✕";
   let bar = "";
   if (!cfg.bool) {
     const left = pct(cfg, cfg.good[0]);
@@ -841,7 +865,7 @@ function rowHTML(cfg, value, ev) {
       </div>
       <div class="fb-target">${target}</div>`;
   }
-  const tip = ev.state === "warn" ? `<div class="fb-tip">Tip: ${cfg.tip}</div>` : "";
+  const tip = ev.state !== "good" ? `<div class="fb-tip">Tip: ${cfg.tip}</div>` : "";
   return `
     <li class="fb-row ${ev.state}">
       <span class="fb-status">${sym}</span>

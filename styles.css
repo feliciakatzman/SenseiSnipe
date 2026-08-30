@@ -504,7 +504,8 @@ main, .nav, .foot { position: relative; z-index: 1; }
   to   { opacity: 1; transform: translateY(0); }
 }
 .fb-row.good { border-left-color: var(--accent-green); }
-.fb-row.warn { border-left-color: var(--accent-pink); }
+.fb-row.warn { border-left-color: var(--accent-orange); }
+.fb-row.low { border-left-color: var(--accent-pink); }
 .fb-row.na { opacity: 0.45; border-left-color: rgba(255,255,255,0.12); }
 .fb-status {
   flex: none;
@@ -515,7 +516,8 @@ main, .nav, .foot { position: relative; z-index: 1; }
   margin-top: 1px;
 }
 .fb-row.good .fb-status { background: rgba(67, 224, 143, 0.16); color: var(--accent-green); }
-.fb-row.warn .fb-status { background: rgba(255, 59, 82, 0.16); color: var(--accent-pink); }
+.fb-row.warn .fb-status { background: rgba(255, 207, 94, 0.16); color: var(--accent-orange); }
+.fb-row.low .fb-status { background: rgba(255, 59, 82, 0.16); color: var(--accent-pink); }
 .fb-row.na .fb-status { background: rgba(255, 255, 255, 0.06); color: var(--muted); }
 .fb-main { flex: 1; min-width: 0; }
 .fb-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
@@ -526,7 +528,8 @@ main, .nav, .foot { position: relative; z-index: 1; }
 }
 .fb-value { font-family: "Space Grotesk", sans-serif; font-size: 18px; font-weight: 700; letter-spacing: -0.3px; }
 .fb-row.good .fb-value { color: var(--accent-green); }
-.fb-row.warn .fb-value { color: var(--accent-pink); }
+.fb-row.warn .fb-value { color: var(--accent-orange); }
+.fb-row.low .fb-value { color: var(--accent-pink); }
 .fb-na-reason { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
 /* Comparison meter: track + green target zone + measured tick */
@@ -554,7 +557,8 @@ main, .nav, .foot { position: relative; z-index: 1; }
   box-shadow: 0 0 8px currentColor;
 }
 .fb-row.good .fb-marker { background: var(--accent-green); color: var(--accent-green); }
-.fb-row.warn .fb-marker { background: var(--accent-pink); color: var(--accent-pink); }
+.fb-row.warn .fb-marker { background: var(--accent-orange); color: var(--accent-orange); }
+.fb-row.low .fb-marker { background: var(--accent-pink); color: var(--accent-pink); }
 .fb-target {
   font-size: 10px; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.8px;
