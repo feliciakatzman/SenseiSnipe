@@ -102,6 +102,7 @@
           <div class="seg">
             <button type="button" data-angle="side" class="active">Side-on</button>
             <button type="button" data-angle="front">Front-on</button>
+            <button type="button" data-angle="back">Back</button>
           </div>
         </div>
 
@@ -118,6 +119,7 @@
           <div class="placeholder" id="resultsPlaceholder"></div>
 
           <div class="analysis-result" id="analysisResult" hidden>
+            <div class="quality-banner" id="qualityBanner" hidden></div>
             <div class="scorecard" id="scorecard">
               <span class="score-num" id="scoreNum">—</span>
               <div class="score-meta">
@@ -125,6 +127,7 @@
                 <span class="score-verdict" id="scoreVerdict">—</span>
               </div>
             </div>
+            <div class="drill-card" id="drillCard" hidden></div>
             <div class="jump-hint" id="jumpHint" hidden>Tap a metric to jump to that moment in the clip</div>
             <ul class="feedback" id="feedbackList"></ul>
             <button class="btn btn-ghost small copy-btn" id="copyBtn">Copy summary</button>
@@ -139,6 +142,7 @@
         <h3>Your recent shots</h3>
         <button class="btn btn-ghost small" id="clearHistoryBtn">Clear</button>
       </div>
+      <div class="trend-insight" id="trendInsight" hidden></div>
       <svg class="sparkline" id="sparkline" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true"></svg>
       <ul class="history-list" id="historyList"></ul>
     </section>

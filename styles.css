@@ -476,6 +476,47 @@ main, .nav, .foot { position: relative; z-index: 1; }
   text-transform: uppercase; letter-spacing: 0.8px;
 }
 
+/* Low-confidence warning banner */
+.quality-banner {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #ffe0a3;
+  background: rgba(255, 207, 94, 0.12);
+  border: 1px solid rgba(255, 207, 94, 0.35);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+/* "Work on this" drill callout */
+.drill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: linear-gradient(120deg, rgba(255, 59, 82, 0.12), rgba(255, 59, 82, 0.03));
+  border: 1px solid rgba(255, 59, 82, 0.25);
+  border-left: 4px solid var(--accent-pink);
+}
+.drill-label {
+  font-size: 10.5px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 1.4px;
+  color: var(--accent-pink);
+}
+.drill-metric { font-size: 15px; font-weight: 700; color: var(--text); }
+.drill-text { font-size: 13px; color: var(--muted); line-height: 1.45; margin-top: 2px; }
+
+/* History trend line */
+.trend-insight {
+  font-size: 13px; font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.trend-insight.up { color: var(--accent-green); }
+.trend-insight.down { color: var(--accent-pink); }
+
 /* Feedback list — telecast metric rows */
 .copy-btn { width: 100%; margin-top: 12px; }
 .jump-hint {

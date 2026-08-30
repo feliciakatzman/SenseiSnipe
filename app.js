@@ -31,51 +31,60 @@ const LM = {
 
 // Metric definitions: target ranges are the "basis of comparison". A measured
 // value inside [good] reads as positive feedback; outside surfaces a tip.
-// `angle` marks which camera view the metric is reliable from.
-// Target zones below are practical starting ranges (defaults = wrist shot),
-// kept deliberately broad because single-camera pose has ~10-12° of joint-angle
-// error (worst in the transverse plane). Per-shot overrides live in SHOT_TYPES.
+// `views` marks which camera views a metric is reliable from ("all" = any):
+//   side  → sagittal-plane (fore/aft, up/down): weight transfer, knee, follow
+//   front/back → transverse rotation and lateral width.
+// Target zones are practical starting ranges (defaults = wrist shot), kept broad
+// because single-camera pose has ~10-12° of joint-angle error (worst in the
+// transverse plane). Per-shot overrides live in SHOT_TYPES.
 const METRICS = [
   {
-    key: "weight", label: "Weight transfer", unit: "%", angle: "side",
+    key: "weight", label: "Weight transfer", unit: "%", views: ["side"],
     disp: [0, 100], good: [55, 70], soft: 30,
     desc: "How far your weight sits over your front foot at release.",
     tip: "Drive off your back leg and get onto your front foot through the shot.",
+    drill: "Slow-motion reps: push off the back leg and finish with your weight fully on the front foot.",
   },
   {
-    key: "knee", label: "Leg loading (knee bend)", unit: "°", angle: "both",
+    key: "knee", label: "Leg loading (knee bend)", unit: "°", views: ["side"],
     disp: [0, 90], good: [25, 40], soft: 22,
     desc: "How much you flex your knees to load your legs (0° = straight).",
     tip: "Bend your knees more to load your legs — power starts from the ground up.",
+    drill: "Shoot from a lower athletic stance and hold a deeper knee bend through the whole shot.",
   },
   {
-    key: "stance", label: "Stance width", unit: "× sh", angle: "both",
+    key: "stance", label: "Stance width", unit: "× sh", views: ["all"],
     disp: [0.8, 2.2], good: [1.1, 1.4], soft: 0.6,
     desc: "How wide your base is, relative to shoulder width.",
     tip: "Set a stable base a little wider than your shoulders.",
+    drill: "Set your feet just wider than shoulder-width before every rep and keep them there.",
   },
   {
-    key: "rotation", label: "Hip–shoulder rotation", unit: "°", angle: "front",
+    key: "rotation", label: "Hip–shoulder rotation", unit: "°", views: ["front", "back"],
     disp: [0, 90], good: [30, 50], soft: 28,
     desc: "How much your trunk rotates (more rotation = more puck speed).",
     tip: "Rotate your hips and shoulders away from the net, then fire through the puck.",
+    drill: "Exaggerate the coil: turn your shoulders back on the load, then rotate hard through the puck.",
   },
   {
-    key: "follow", label: "Follow-through", unit: "°", angle: "side",
+    key: "follow", label: "Follow-through", unit: "°", views: ["side"],
     disp: [90, 180], good: [120, 160], soft: 45,
     desc: "How fully your arms extend through the finish.",
     tip: "Extend through the puck and finish toward your target.",
+    drill: "Freeze your follow-through for a second after each shot, arms extended toward the target.",
   },
   {
-    key: "wristspeed", label: "Wrist snap speed", unit: "m/s", angle: "both",
+    key: "wristspeed", label: "Wrist snap speed", unit: "m/s", views: ["all"],
     disp: [0, 14], good: [4, 9], soft: 4,
     desc: "Approximate peak wrist speed at release — best read against your own trend.",
     tip: "Snap your wrists hard through the release — that final flick drives puck speed.",
+    drill: "Quick wrist-roll snaps (stickhandling flicks) to build a faster release.",
   },
   {
-    key: "sequence", label: "Kinetic sequence", angle: "both", bool: true,
+    key: "sequence", label: "Kinetic sequence", views: ["all"], bool: true,
     desc: "Whether power builds hips → shoulders → hands, in that order.",
     tip: "Start with your hips, then shoulders, and let your hands fire last.",
+    drill: "Rehearse the order slowly — hips, then shoulders, then hands — like cracking a whip.",
   },
 ];
 
@@ -123,6 +132,9 @@ const els = {
   scoreVerdict: document.getElementById("scoreVerdict"),
   feedbackList: document.getElementById("feedbackList"),
   jumpHint: document.getElementById("jumpHint"),
+  qualityBanner: document.getElementById("qualityBanner"),
+  drillCard: document.getElementById("drillCard"),
+  trendInsight: document.getElementById("trendInsight"),
   apiStatus: document.getElementById("apiStatus"),
   year: document.getElementById("year"),
 };
@@ -308,6 +320,11 @@ function goodFor(cfg) {
   return (o && o[cfg.key]) || cfg.good;
 }
 
+// Is this metric reliable from the currently selected camera view?
+function metricActive(cfg) {
+  return cfg.views.includes("all") || cfg.views.includes(selectedAngle);
+}
+
 /* ---------------- Copy summary ---------------- */
 function buildSummary() {
   if (!lastResult) return "";
@@ -317,9 +334,8 @@ function buildSummary() {
     "",
   ];
   for (const cfg of METRICS) {
-    const active = cfg.angle === "both" || cfg.angle === selectedAngle;
     const v = lastResult[cfg.key];
-    if (!active || v == null) continue;
+    if (!metricActive(cfg) || v == null) continue;
     const ev = evalMetric({ ...cfg, good: goodFor(cfg) }, v);
     lines.push(`${ev.state === "good" ? "✓" : "✗"} ${cfg.label}: ${ev.valueText}`);
   }
@@ -381,6 +397,28 @@ function renderHistory() {
     return;
   }
   els.history.hidden = false;
+
+  // Trend insight: latest score vs the average of the shots before it.
+  if (h.length >= 2) {
+    const scoresAll = h.map((r) => r.score);
+    const latest = scoresAll[scoresAll.length - 1];
+    const prior = scoresAll.slice(0, -1);
+    const avgPrior = prior.reduce((a, b) => a + b, 0) / prior.length;
+    const delta = Math.round(latest - avgPrior);
+    els.trendInsight.hidden = false;
+    if (delta > 2) {
+      els.trendInsight.className = "trend-insight up";
+      els.trendInsight.textContent = `▲ Up ${delta} pts vs your average over ${prior.length} shots`;
+    } else if (delta < -2) {
+      els.trendInsight.className = "trend-insight down";
+      els.trendInsight.textContent = `▼ Down ${-delta} pts vs your average over ${prior.length} shots`;
+    } else {
+      els.trendInsight.className = "trend-insight";
+      els.trendInsight.textContent = `Holding steady vs your average over ${prior.length} shots`;
+    }
+  } else {
+    els.trendInsight.hidden = true;
+  }
 
   // Sparkline of scores over time.
   const scores = h.map((r) => r.score);
@@ -854,6 +892,17 @@ async function analyzeVideo() {
     sequence: release,
   };
 
+  // Detection confidence: mean visibility of the key joints across the clip.
+  const keyIdx = [11, 12, 15, 16, 23, 24, 25, 26, 27, 28];
+  let vsum = 0, vn = 0;
+  for (const f of frames) {
+    for (const k of keyIdx) {
+      const vis = f.landmarks[k].visibility;
+      if (typeof vis === "number") { vsum += vis; vn++; }
+    }
+  }
+  const quality = vn ? vsum / vn : 1;
+
   // Aggregate across the motion. Knee is reported as flexion (180° − joint
   // angle), so deepest bend = the largest flexion at the min-joint-angle frame.
   return {
@@ -866,6 +915,7 @@ async function analyzeVideo() {
     wristspeed: ws ? ws.peak : null,
     _angle: detectedAngle,
     _keyTimes: keyTimes,
+    _quality: quality,
   };
 }
 
@@ -932,12 +982,12 @@ function renderAnalysis(result) {
   els.analysisResult.hidden = false;
 
   let totalW = 0, totalS = 0;
+  let worst = null; // lowest-scoring non-good metric → "what to work on"
   const rows = [];
   for (const cfg of METRICS) {
-    const active = cfg.angle === "both" || cfg.angle === selectedAngle;
     const value = result[cfg.key];
-    if (!active) {
-      rows.push(rowNA(cfg, "Not reliable from this camera angle."));
+    if (!metricActive(cfg)) {
+      rows.push(rowNA(cfg, "Not reliable from this camera view."));
       continue;
     }
     if (value == null) {
@@ -949,9 +999,13 @@ function renderAnalysis(result) {
     const w = WEIGHTS[cfg.key] || 1;
     totalW += w;
     totalS += ev.score * w;
+    if (ev.state !== "good" && (!worst || ev.score < worst.score)) {
+      worst = { cfg, score: ev.score };
+    }
     rows.push(rowHTML(eff, value, ev));
   }
   els.feedbackList.innerHTML = rows.join("");
+  renderDrill(worst, result._quality);
   // Stagger the rows, and make rows with a known key frame clickable-to-jump.
   const keyTimes = result._keyTimes;
   [...els.feedbackList.children].forEach((li, i) => {
@@ -970,6 +1024,27 @@ function renderAnalysis(result) {
   countUp(els.scoreNum, score);
   els.scoreVerdict.textContent = verdict.text;
   els.scorecard.className = `scorecard ${verdict.cls}`;
+}
+
+// "What to work on" drill (from the weakest metric) + a low-confidence warning.
+function renderDrill(worst, quality) {
+  if (quality != null && quality < 0.6) {
+    els.qualityBanner.hidden = false;
+    els.qualityBanner.textContent =
+      "⚠ Low detection confidence — film full-body, side-on, in good light for more reliable numbers.";
+  } else {
+    els.qualityBanner.hidden = true;
+  }
+
+  if (worst) {
+    els.drillCard.hidden = false;
+    els.drillCard.innerHTML =
+      `<span class="drill-label">Work on this</span>` +
+      `<span class="drill-metric">${worst.cfg.label}</span>` +
+      `<span class="drill-text">${worst.cfg.drill}</span>`;
+  } else {
+    els.drillCard.hidden = true;
+  }
 }
 
 // Animate a number from 0 up to `target` (broadcast score reveal).
