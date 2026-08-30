@@ -462,19 +462,37 @@ function drawSkeleton(landmarks) {
 }
 
 /* ---------------- Synced replay of cached poses ---------------- */
+// Linear blend between two poses so the overlay is smooth at any video frame,
+// even though poses are only cached at SAMPLE_FPS.
+function lerpPose(a, b, u) {
+  const out = new Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    out[i] = {
+      x: a[i].x + (b[i].x - a[i].x) * u,
+      y: a[i].y + (b[i].y - a[i].y) * u,
+      z: (a[i].z || 0) + ((b[i].z || 0) - (a[i].z || 0)) * u,
+      visibility: a[i].visibility,
+    };
+  }
+  return out;
+}
+
+// Interpolated pose at time t (seconds). Brackets t between the two nearest
+// cached frames and blends them, so the skeleton tracks the body every frame.
 function poseAtTime(t) {
-  if (!poseFrames.length) return null;
-  let lo = 0;
-  let hi = poseFrames.length - 1;
+  const n = poseFrames.length;
+  if (!n) return null;
+  if (t <= poseFrames[0].t) return poseFrames[0].landmarks;
+  if (t >= poseFrames[n - 1].t) return poseFrames[n - 1].landmarks;
+  let lo = 0, hi = n - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (poseFrames[mid].t < t) lo = mid + 1;
     else hi = mid;
   }
-  if (lo > 0 && Math.abs(poseFrames[lo - 1].t - t) <= Math.abs(poseFrames[lo].t - t)) {
-    lo -= 1;
-  }
-  return poseFrames[lo].landmarks;
+  const b = poseFrames[lo], a = poseFrames[lo - 1];
+  const span = b.t - a.t || 1e-6;
+  return lerpPose(a.landmarks, b.landmarks, clamp((t - a.t) / span, 0, 1));
 }
 
 function drawAtVideoTime(t) {
@@ -482,22 +500,40 @@ function drawAtVideoTime(t) {
   drawSkeleton(poseAtTime(t));
 }
 
-function playbackTick(_now, metadata) {
+const supportsVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+let playbackRunning = false;
+
+// requestVideoFrameCallback gives the exact presented-frame time (best sync);
+// fall back to requestAnimationFrame (per display frame) when it's missing.
+function playbackTickVFC(_now, metadata) {
   drawAtVideoTime(metadata.mediaTime);
-  if (!els.previewVideo.paused && !els.previewVideo.ended) {
-    els.previewVideo.requestVideoFrameCallback(playbackTick);
+  if (playbackRunning && !els.previewVideo.paused && !els.previewVideo.ended) {
+    els.previewVideo.requestVideoFrameCallback(playbackTickVFC);
+  } else {
+    playbackRunning = false;
+  }
+}
+function playbackTickRAF() {
+  drawAtVideoTime(els.previewVideo.currentTime);
+  if (playbackRunning && !els.previewVideo.paused && !els.previewVideo.ended) {
+    requestAnimationFrame(playbackTickRAF);
+  } else {
+    playbackRunning = false;
   }
 }
 
-const supportsVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
-
 els.previewVideo.addEventListener("play", () => {
-  if (!poseFrames.length) return;
-  if (supportsVFC) els.previewVideo.requestVideoFrameCallback(playbackTick);
+  if (!poseFrames.length || playbackRunning) return;
+  playbackRunning = true;
+  if (supportsVFC) els.previewVideo.requestVideoFrameCallback(playbackTickVFC);
+  else requestAnimationFrame(playbackTickRAF);
 });
-els.previewVideo.addEventListener("timeupdate", () => {
-  if (!supportsVFC) drawAtVideoTime(els.previewVideo.currentTime);
-});
+["pause", "ended"].forEach((evt) =>
+  els.previewVideo.addEventListener(evt, () => {
+    playbackRunning = false;
+    drawAtVideoTime(els.previewVideo.currentTime);
+  })
+);
 els.previewVideo.addEventListener("seeked", () =>
   drawAtVideoTime(els.previewVideo.currentTime)
 );
