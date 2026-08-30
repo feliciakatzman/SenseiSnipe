@@ -121,6 +121,7 @@ const els = {
   angleSelect: document.getElementById("angleSelect"),
   shotSelect: document.getElementById("shotSelect"),
   copyBtn: document.getElementById("copyBtn"),
+  saveCardBtn: document.getElementById("saveCardBtn"),
   history: document.getElementById("history"),
   sparkline: document.getElementById("sparkline"),
   historyList: document.getElementById("historyList"),
@@ -147,6 +148,7 @@ let selectedAngle = "side";
 let selectedShot = "wrist";
 let lastResult = null; // so toggling camera angle / shot type re-renders without recompute
 let lastScore = 0;
+let annotateKey = null; // metric whose angle arc to overlay on a jumped frame
 let poseFrames = []; // [{ t, landmarks }] sorted by time, for synced replay
 
 els.year.textContent = new Date().getFullYear();
@@ -223,6 +225,7 @@ function showPreview(file) {
 
   poseFrames = [];
   lastResult = null;
+  annotateKey = null;
   els.uploadEmpty.hidden = true;
   els.previewWrap.hidden = false;
   els.previewImg.hidden = isVideo;
@@ -353,12 +356,78 @@ els.copyBtn.addEventListener("click", async () => {
   setTimeout(() => (els.copyBtn.textContent = "Copy summary"), 1600);
 });
 
+/* ---------------- Shareable result card (PNG) ---------------- */
+const TIER_COLOR = { good: "#43e08f", warn: "#ffcf5e", low: "#ff3b52", na: "#8ea6c8" };
+
+function saveCard() {
+  if (!lastResult) return;
+  const W = 540, H = 760, s = 2;
+  const cv = document.createElement("canvas");
+  cv.width = W * s; cv.height = H * s;
+  const c = cv.getContext("2d");
+  c.scale(s, s);
+
+  const bg = c.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "#0b1626"); bg.addColorStop(1, "#050a12");
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+
+  // Header
+  c.fillStyle = "#eaf3ff"; c.font = "700 28px 'Space Grotesk', system-ui, sans-serif";
+  c.fillText("SenseiSnipe", 36, 62);
+  c.fillStyle = "#8ea6c8"; c.font = "600 13px Inter, system-ui, sans-serif";
+  c.fillText(`${selectedShot.toUpperCase()} SHOT · ${selectedAngle.toUpperCase()}-ON`, 36, 86);
+
+  // Score block
+  const tier = lastScore >= 80 ? "good" : lastScore >= 60 ? "warn" : "low";
+  c.fillStyle = TIER_COLOR[tier];
+  c.font = "700 96px 'Space Grotesk', system-ui, sans-serif";
+  c.fillText(String(lastScore), 36, 190);
+  const sw = c.measureText(String(lastScore)).width;
+  c.fillStyle = "#8ea6c8"; c.font = "600 20px Inter, system-ui, sans-serif";
+  c.fillText("/ 100", 44 + sw, 190);
+  c.fillStyle = "#eaf3ff"; c.font = "700 16px Inter, system-ui, sans-serif";
+  c.fillText(verdictFor(lastScore).text.toUpperCase(), 44 + sw, 214);
+
+  // Metric rows
+  let y = 268;
+  c.textBaseline = "alphabetic";
+  for (const cfg of METRICS) {
+    const v = lastResult[cfg.key];
+    if (!metricActive(cfg) || v == null) continue;
+    const ev = evalMetric({ ...cfg, good: goodFor(cfg) }, v);
+    c.fillStyle = TIER_COLOR[ev.state] || "#8ea6c8";
+    c.beginPath(); c.arc(46, y - 5, 6, 0, 2 * Math.PI); c.fill();
+    c.fillStyle = "#c9d6ea"; c.font = "600 15px Inter, system-ui, sans-serif";
+    c.fillText(cfg.label, 64, y);
+    c.fillStyle = TIER_COLOR[ev.state] || "#eaf3ff";
+    c.font = "700 16px 'Space Grotesk', system-ui, sans-serif";
+    c.textAlign = "right"; c.fillText(ev.valueText, W - 36, y); c.textAlign = "left";
+    y += 46;
+  }
+
+  // Footer
+  c.fillStyle = "#6b7f9e"; c.font = "600 12px Inter, system-ui, sans-serif";
+  c.fillText("feliciakatzman.github.io/SenseiSnipe", 36, H - 30);
+
+  const a = document.createElement("a");
+  a.href = cv.toDataURL("image/png");
+  a.download = "senseisnipe-shot.png";
+  a.click();
+}
+
+els.saveCardBtn.addEventListener("click", () => {
+  saveCard();
+  els.saveCardBtn.textContent = "Saved!";
+  setTimeout(() => (els.saveCardBtn.textContent = "Save card"), 1600);
+});
+
 /* ---------------- Jump to a metric's key frame ---------------- */
 els.feedbackList.addEventListener("click", (e) => {
   const li = e.target.closest(".fb-row.clickable");
   if (!li || li.dataset.time == null) return;
   const t = parseFloat(li.dataset.time);
   if (!isFinite(t)) return;
+  annotateKey = li.dataset.key || null; // draw this metric's arc on the frame
   els.previewVideo.pause();
   els.previewVideo.currentTime = t; // the "seeked" listener redraws the pose
   els.previewVideo.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -535,7 +604,87 @@ function poseAtTime(t) {
 
 function drawAtVideoTime(t) {
   if (processing || !poseFrames.length) return;
-  drawSkeleton(poseAtTime(t));
+  const lm = poseAtTime(t);
+  drawSkeleton(lm);
+  // Only annotate on a paused/jumped frame, not during playback.
+  if (annotateKey && lm && els.previewVideo.paused) drawAnnotation(annotateKey, lm);
+}
+
+/* ---------------- Annotated angle arcs on the key frame ---------------- */
+function angle2d(a, v, c) {
+  let d = Math.abs(Math.atan2(a.y - v.y, a.x - v.x) - Math.atan2(c.y - v.y, c.x - v.x)) * 180 / Math.PI;
+  if (d > 180) d = 360 - d;
+  return d;
+}
+
+function drawAnnotation(key, L) {
+  const W = els.overlay.width, H = els.overlay.height;
+  const P = (i) => ({ x: L[i].x * W, y: L[i].y * H });
+  const AMBER = "#ffcf5e";
+  ctx.save();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = AMBER;
+  ctx.fillStyle = AMBER;
+
+  const line = (a, b) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
+  const ring = (p, r) => { ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.stroke(); };
+  const label = (text, x, y) => {
+    ctx.font = "bold 15px Inter, system-ui, sans-serif";
+    ctx.lineWidth = 4; ctx.strokeStyle = "rgba(4,10,20,0.75)";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = AMBER; ctx.fillText(text, x, y);
+    ctx.strokeStyle = AMBER; ctx.lineWidth = 3;
+  };
+  const arc = (a, v, c, text) => {
+    const r = Math.max(26, W * 0.05);
+    const a1 = Math.atan2(a.y - v.y, a.x - v.x);
+    const a2 = Math.atan2(c.y - v.y, c.x - v.x);
+    let diff = a2 - a1;
+    while (diff <= -Math.PI) diff += 2 * Math.PI;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    ctx.beginPath(); ctx.arc(v.x, v.y, r, a1, a1 + diff, diff < 0); ctx.stroke();
+    ctx.globalAlpha = 0.18;
+    ctx.beginPath(); ctx.moveTo(v.x, v.y); ctx.arc(v.x, v.y, r, a1, a1 + diff, diff < 0); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+    const mid = a1 + diff / 2;
+    label(text, v.x + Math.cos(mid) * (r + 8) - 8, v.y + Math.sin(mid) * (r + 8));
+  };
+
+  switch (key) {
+    case "knee": {
+      const angL = angle2d(P(LM.L_HIP), P(LM.L_KN), P(LM.L_AN));
+      const angR = angle2d(P(LM.R_HIP), P(LM.R_KN), P(LM.R_AN));
+      const R = angR < angL;
+      arc(P(R ? LM.R_HIP : LM.L_HIP), P(R ? LM.R_KN : LM.L_KN), P(R ? LM.R_AN : LM.L_AN),
+        `${Math.round(180 - (R ? angR : angL))}°`);
+      break;
+    }
+    case "follow": {
+      const R = L[LM.R_WR].y < L[LM.L_WR].y;
+      const sh = P(R ? LM.R_SH : LM.L_SH), el = P(R ? LM.R_EL : LM.L_EL), wr = P(R ? LM.R_WR : LM.L_WR);
+      arc(sh, el, wr, `${Math.round(angle2d(sh, el, wr))}°`);
+      break;
+    }
+    case "rotation":
+      line(P(LM.L_SH), P(LM.R_SH));
+      line(P(LM.L_HIP), P(LM.R_HIP));
+      break;
+    case "stance":
+      line(P(LM.L_AN), P(LM.R_AN));
+      break;
+    case "weight": {
+      const hipC = { x: (P(LM.L_HIP).x + P(LM.R_HIP).x) / 2, y: (P(LM.L_HIP).y + P(LM.R_HIP).y) / 2 };
+      line(hipC, { x: hipC.x, y: Math.max(P(LM.L_AN).y, P(LM.R_AN).y) });
+      ring(P(LM.L_AN), 8); ring(P(LM.R_AN), 8);
+      break;
+    }
+    case "wristspeed": {
+      const R = L[LM.R_WR].y < L[LM.L_WR].y;
+      ring(P(R ? LM.R_WR : LM.L_WR), Math.max(12, W * 0.025));
+      break;
+    }
+  }
+  ctx.restore();
 }
 
 const supportsVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
@@ -561,6 +710,7 @@ function playbackTickRAF() {
 }
 
 els.previewVideo.addEventListener("play", () => {
+  annotateKey = null; // no arc during playback
   if (!poseFrames.length || playbackRunning) return;
   playbackRunning = true;
   if (supportsVFC) els.previewVideo.requestVideoFrameCallback(playbackTickVFC);
@@ -1014,6 +1164,7 @@ function renderAnalysis(result) {
     if (t != null && !li.classList.contains("na")) {
       li.classList.add("clickable");
       li.dataset.time = t;
+      li.dataset.key = METRICS[i].key;
     }
   });
   els.jumpHint.hidden = !keyTimes;
